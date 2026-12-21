@@ -232,10 +232,14 @@ Get complete panchang information for any date and location.
 | `latitude` | float | Yes | Latitude (-90 to +90) | 13.0827 |
 | `longitude` | float | Yes | Longitude (-180 to +180) | 80.2707 |
 | `timezone` | float | No | UTC offset (default: 5.5) | 5.5 |
+| `time` | string | No | Local time `HH:MM` or `HH:MM:SS` for the `current` block (default: now if `date` is today at the location, otherwise sunrise) | "11:00" |
 
 #### 2. POST `/api/today` - Get Today's Panchang
 
-Convenience endpoint for today's date.
+Convenience endpoint for today's date **at the requested location** (the date is
+worked out in the request's `timezone`, not the server's). Its `current` block always
+describes the present moment, so a display that polls this endpoint sees the
+nakshatra, tithi, etc. change as soon as they change.
 
 **Request Body:**
 
@@ -445,9 +449,51 @@ The API returns a comprehensive JSON response with all panchang data:
       "rasi": {"name": "Mesha", "tamil": "மேஷம்", "number": 1}
     },
     "advice": "If your birth Moon (Janma Rasi) is Mesha..."
-  }
+  },
+  "karana_list": [
+    {"number": 24, "name": "Kaulava", "start": "07:00:54", "end": "17:36:53"}
+  ],
+  "current": { "...": "see below" }
 }
 ```
+
+### Time-Aware Values (`current`)
+
+The top-level `tithi`, `nakshatra`, `naama_yoga`, `karana`, `moon_sign`, `naal`,
+`amirthathi_yoga`, `special_yoga` and `chandrashtamam` are the traditional values **at
+sunrise**, and stay the same all day. These elements change during the day, so every
+response also has a `current` block with each element as it stands at `current.as_of`,
+when it started, when it ends and what comes next:
+
+```json
+"current": {
+  "as_of": "14:00:00",
+  "as_of_iso": "2026-12-21T14:00:00+05:30",
+  "as_of_source": "now",          // "requested" (time field), "now" or "sunrise"
+  "before_sunrise": false,        // true between midnight and sunrise (then gowri/hora/vara
+                                  // come from the previous Tamil day, which runs until sunrise)
+  "nakshatra": {
+    "number": 3, "name": "Karthigai", "remaining": 96.1,
+    "start": "13:08:46", "end": "10:45:34 (2026-12-22)",
+    "start_iso": "2026-12-21T13:08:46+05:30", "end_iso": "2026-12-22T10:45:34+05:30",
+    "next": {"number": 4, "name": "Rohini", "start": "10:45:34 (2026-12-22)", "start_iso": "..."}
+  },
+  "tithi": { "...same shape..." },
+  "naama_yoga": { "...same shape..." },
+  "karana": { "...same shape..." },
+  "moon_sign": { "...same shape (Moon's rasi)..." },
+  "naal": { "...for the current nakshatra..." },
+  "amirthathi_yoga": { "..." },
+  "special_yoga": { "..." },
+  "chandrashtamam": { "...for the current Moon rasi/nakshatra..." },
+  "gowri": {"name": "Amridha", "type": "auspicious", "start": "13:32:06", "end": "14:57:20"},
+  "hora": {"hora_number": 8, "planet": "Moon", "start": "13:03:41", "end": "14:00:31"},
+  "active_inauspicious": ["gulikai_kalam"]
+}
+```
+
+Transition times are found to the second. A client can refresh at the earliest
+`end_iso` in `current` instead of polling on a fixed timer.
 
 ### Common Locations
 

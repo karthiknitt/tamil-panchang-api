@@ -28,9 +28,13 @@ def test_panchang():
         "latitude": 10.7905,  # Trichy
         "longitude": 78.7047,
         "timezone": 5.5,
+        "time": "14:30",
     }
 
     response = requests.post(f"{API_BASE_URL}/api/panchang", json=payload, timeout=10)
+    assert response.status_code == 200, response.text
+    assert response.json()["current"]["as_of"] == "14:30:00"
+    assert "karana_list" in response.json()
 
     print(f"Status: {response.status_code}")
     print("Response:")
@@ -49,6 +53,11 @@ def test_today():
     }
 
     response = requests.post(f"{API_BASE_URL}/api/today", json=payload, timeout=10)
+    assert response.status_code == 200, response.text
+    current = response.json()["current"]
+    assert current["as_of_source"] == "now"
+    for key in ("tithi", "nakshatra", "naama_yoga", "karana", "moon_sign"):
+        assert current[key]["start_iso"] <= current["as_of_iso"] < current[key]["end_iso"], key
 
     print(f"Status: {response.status_code}")
     print("Response:")

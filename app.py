@@ -1,6 +1,7 @@
 import json
 import os
-from datetime import date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import timezone as dt_timezone
 
 import swisseph as swe
 from fastapi import FastAPI, HTTPException, Request
@@ -112,6 +113,15 @@ class PanchangRequest(BaseModel):
     latitude: float = Field(..., ge=-90, le=90, description="Latitude of location")
     longitude: float = Field(..., ge=-180, le=180, description="Longitude of location")
     timezone: float = Field(5.5, ge=-12, le=14, description="Timezone offset (default: IST 5.5)")
+    time: str | None = Field(
+        None,
+        description=(
+            "Optional local time (HH:MM or HH:MM:SS) on the given date for the time-aware "
+            "'current' block. Omitted: the current time if the date is today at the location, "
+            "otherwise sunrise."
+        ),
+        pattern=r"^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$",
+    )
 
     @field_validator("date")
     @classmethod
@@ -2209,6 +2219,298 @@ def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_nam
     }
 
 
+# --- Time-aware ("current") panchang -------------------------------------------------
+#
+# The classic panchang above is evaluated at sunrise, which is the traditional value
+# "for the day". Tithi, nakshatra, yoga, karana and the Moon's rasi keep changing during
+# the day, so the helpers below find the value prevailing at an arbitrary moment along
+# with the exact moment it started, when it ends and what comes next.
+
+RASI_NAMES = [
+    "Mesha",
+    "Vrishabha",
+    "Mithuna",
+    "Kataka",
+    "Simha",
+    "Kanya",
+    "Tula",
+    "Vrischika",
+    "Dhanus",
+    "Makara",
+    "Kumbha",
+    "Meena",
+]
+
+# Coarse scan step used to bracket a transition before bisecting it. Every element we
+# track lasts well over 3 hours (the shortest, a karana, is never under ~5 hours), so a
+# 1-hour step can never skip over a whole element.
+_TRANSITION_SCAN_STEP = 1.0 / 24.0
+# Bisection stops once the bracket is under one second.
+_TRANSITION_PRECISION = 1.0 / 86400.0
+# Safety cap on how far to scan for a transition (the Moon's rasi lasts ~2.5 days).
+_TRANSITION_MAX_SCAN = 4.0
+
+
+def _element_tithi(jd):
+    sun_long, moon_long, _ = get_sun_moon_positions(jd)
+    return get_tithi(sun_long, moon_long)
+
+
+def _element_nakshatra(jd):
+    _, moon_long, _ = get_sun_moon_positions(jd)
+    return get_nakshatra(moon_long)
+
+
+def _element_yoga(jd):
+    sun_long, moon_long, _ = get_sun_moon_positions(jd)
+    return get_yoga(sun_long, moon_long)
+
+
+def _element_karana(jd):
+    sun_long, moon_long, _ = get_sun_moon_positions(jd)
+    return get_karana(sun_long, moon_long)
+
+
+def _element_moon_rasi(jd):
+    _, moon_long, _ = get_sun_moon_positions(jd)
+    index = int(moon_long / 30)
+    return {"number": index + 1, "name": RASI_NAMES[index]}
+
+
+TIME_AWARE_ELEMENTS = {
+    "tithi": _element_tithi,
+    "nakshatra": _element_nakshatra,
+    "naama_yoga": _element_yoga,
+    "karana": _element_karana,
+    "moon_sign": _element_moon_rasi,
+}
+
+
+def jd_to_local_datetime(jd, timezone):
+    """Convert a Julian Day (UT) to a timezone-aware local datetime, rounded to the second."""
+    year, month, day, hour = swe.revjul(jd)[:4]
+    utc = datetime(year, month, day, tzinfo=UTC) + timedelta(hours=hour)
+    utc = (utc + timedelta(microseconds=500_000)).replace(microsecond=0)
+    return utc.astimezone(dt_timezone(timedelta(hours=timezone)))
+
+
+def local_datetime_to_jd(local_dt):
+    """Convert a timezone-aware datetime to a Julian Day (UT)."""
+    utc = local_dt.astimezone(UTC)
+    hour = utc.hour + utc.minute / 60.0 + (utc.second + utc.microsecond / 1e6) / 3600.0
+    return swe.julday(utc.year, utc.month, utc.day, hour)
+
+
+def _find_transition(element_fn, jd, number, direction):
+    """
+    Find the JD at which ``element_fn`` stops returning ``number``, scanning from
+    ``jd`` forwards (direction=1) or backwards (direction=-1), then bisecting.
+    Returns the boundary JD (first moment of the next element, or first moment of
+    the current element when scanning backwards).
+    """
+    inside = jd
+    step = _TRANSITION_SCAN_STEP * direction
+    outside = jd + step
+    while element_fn(outside)["number"] == number:
+        inside = outside
+        outside += step
+        if abs(outside - jd) > _TRANSITION_MAX_SCAN:
+            return outside
+    while abs(outside - inside) > _TRANSITION_PRECISION:
+        mid = (inside + outside) / 2
+        if element_fn(mid)["number"] == number:
+            inside = mid
+        else:
+            outside = mid
+    # Return the boundary on the side that belongs to the later element.
+    return outside if direction > 0 else inside
+
+
+def _format_moment(jd, timezone, reference_date):
+    """Return (display_string, iso_string) for a JD, matching the *_list display style."""
+    local = jd_to_local_datetime(jd, timezone)
+    time_str = local.strftime("%H:%M:%S")
+    date_str = local.strftime("%Y-%m-%d")
+    display = time_str if date_str == reference_date else f"{time_str} ({date_str})"
+    return display, local.isoformat()
+
+
+def get_element_at(element_fn, jd, timezone, reference_date):
+    """
+    Value of one panchang element at ``jd`` with its start, end and the element that
+    follows it.
+    """
+    value = element_fn(jd)
+    start_jd = _find_transition(element_fn, jd, value["number"], -1)
+    end_jd = _find_transition(element_fn, jd, value["number"], 1)
+    following = element_fn(end_jd)
+
+    start, start_iso = _format_moment(start_jd, timezone, reference_date)
+    end, end_iso = _format_moment(end_jd, timezone, reference_date)
+
+    following_info = {k: v for k, v in following.items() if k != "remaining"}
+    following_info["start"] = end
+    following_info["start_iso"] = end_iso
+
+    return {
+        **value,
+        "start": start,
+        "end": end,
+        "start_iso": start_iso,
+        "end_iso": end_iso,
+        "next": following_info,
+    }
+
+
+def get_element_transitions(element_fn, start_jd, end_jd, timezone, reference_date):
+    """
+    Every value an element takes between ``start_jd`` and ``end_jd`` (e.g. sunrise to
+    next sunrise), each with start and end times. The first entry starts at
+    ``start_jd`` and the last ends at ``end_jd``, like the existing *_list fields.
+    """
+    entries = []
+    cursor = start_jd
+    while cursor < end_jd:
+        value = element_fn(cursor)
+        boundary = _find_transition(element_fn, cursor, value["number"], 1)
+        segment_end = min(boundary, end_jd)
+        start, _ = _format_moment(cursor, timezone, reference_date)
+        end, _ = _format_moment(segment_end, timezone, reference_date)
+        entry = {k: v for k, v in value.items() if k != "remaining"}
+        entry.update({"start": start, "end": end})
+        entries.append(entry)
+        cursor = boundary
+    return entries
+
+
+def _slot_at(slots, moment, reference_day_start):
+    """
+    Find the slot (gowri / hora / inauspicious period) containing ``moment``.
+
+    ``slots`` is a chronological list whose times are "HH:MM:SS" strings (any
+    "(next day)" suffix is ignored) starting on the day of ``reference_day_start``
+    (local midnight of the Tamil day). Times are unrolled forward so each one is at or
+    after the previous one, which places post-midnight night slots on the next day.
+    """
+    seconds_now = (moment - reference_day_start).total_seconds()
+    previous = 0
+    for slot in slots:
+        start = _slot_time_to_seconds(slot["start"])
+        while start < previous:
+            start += 86400
+        end = _slot_time_to_seconds(slot["end"])
+        while end < start:
+            end += 86400
+        if start <= seconds_now < end:
+            return slot
+        previous = end
+    return None
+
+
+def _slot_time_to_seconds(time_str):
+    """'HH:MM:SS' (optionally followed by a suffix such as ' (next day)') to seconds."""
+    hours, minutes, seconds = (int(p) for p in time_str.split(" ")[0].split(":"))
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def resolve_as_of(request, sunrise_jd):
+    """
+    Decide which moment the "current" block describes.
+
+    - ``time`` given in the request: that local time on the requested date.
+    - otherwise, if the requested date is today at the location: right now.
+    - otherwise: sunrise of the requested date (same moment as the classic fields).
+
+    Returns (local_datetime, source) where source is "requested", "now" or "sunrise".
+    """
+    tz = dt_timezone(timedelta(hours=request.timezone))
+    if request.time:
+        parts = [int(p) for p in request.time.split(":")]
+        hour, minute = parts[0], parts[1]
+        second = parts[2] if len(parts) > 2 else 0
+        day = datetime.strptime(request.date, "%Y-%m-%d")
+        return (
+            datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=tz),
+            "requested",
+        )
+    now = datetime.now(tz).replace(microsecond=0)
+    if now.strftime("%Y-%m-%d") == request.date:
+        return now, "now"
+    return jd_to_local_datetime(sunrise_jd, request.timezone), "sunrise"
+
+
+def _tamil_day_tables(day, latitude, longitude, timezone):
+    """
+    Slot tables (Gowri, Hora, Rahu Kalam etc.) for the Tamil day starting at sunrise of
+    ``day`` (a date), computed the same way as compute_panchang().
+    """
+    jd = julian_day(day.year, day.month, day.day, 6, 0, 0)
+    sunrise_jd, sunset_jd = get_sunrise_sunset(jd, latitude, longitude)
+    following = day + timedelta(days=1)
+    next_sunrise_jd, _ = get_sunrise_sunset(
+        julian_day(following.year, following.month, following.day, 6, 0, 0), latitude, longitude
+    )
+    weekday = (day.weekday() + 1) % 7  # Sunday=0
+    gowri = get_gowri_panchangam(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone)
+    hora = get_hora(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone)
+    inauspicious = {
+        "rahu_kalam": get_rahu_kalam(sunrise_jd, sunset_jd, weekday, timezone),
+        "yamagandam": get_yamagandam(sunrise_jd, sunset_jd, weekday, timezone),
+        "gulikai_kalam": get_gulikai_kalam(sunrise_jd, sunset_jd, weekday, timezone),
+        "dhurmuhurtham": get_dhurmuhurtham(sunrise_jd, sunset_jd, weekday, timezone),
+    }
+    return weekday, gowri, hora, inauspicious
+
+
+def get_current_panchang(request, sunrise_jd):
+    """
+    Build the time-aware "current" block of the panchang response.
+
+    The Tamil day runs from sunrise to the next sunrise, so a moment between midnight
+    and sunrise belongs to the previous day's vara (weekday), Gowri and Hora tables.
+    """
+    as_of, source = resolve_as_of(request, sunrise_jd)
+    jd = local_datetime_to_jd(as_of)
+    tz, ref = request.timezone, request.date
+    before_sunrise = jd < sunrise_jd
+
+    current = {
+        "as_of": as_of.strftime("%H:%M:%S"),
+        "as_of_iso": as_of.isoformat(),
+        "as_of_source": source,
+        "before_sunrise": before_sunrise,
+    }
+    for key, element_fn in TIME_AWARE_ELEMENTS.items():
+        current[key] = get_element_at(element_fn, jd, tz, ref)
+
+    tamil_day = datetime.strptime(ref, "%Y-%m-%d").date()
+    if before_sunrise:
+        tamil_day -= timedelta(days=1)
+    weekday, gowri, hora, inauspicious = _tamil_day_tables(
+        tamil_day, request.latitude, request.longitude, tz
+    )
+
+    nakshatra = current["nakshatra"]
+    current["naal"] = get_nokku_naal(nakshatra["name"])
+    current["amirthathi_yoga"] = get_amirthathi_yoga(weekday, nakshatra["number"])
+    current["special_yoga"] = get_special_yoga(weekday, nakshatra["number"])
+    current["chandrashtamam"] = get_chandrashtamam(
+        current["moon_sign"]["number"] - 1, nakshatra["number"] - 1, nakshatra["name"]
+    )
+
+    # Time-slot based elements: which slot of the Tamil day's tables contains the moment.
+    # Slot times are relative to local midnight of the Tamil day ("(next day)" = +24h).
+    midnight = datetime(tamil_day.year, tamil_day.month, tamil_day.day, tzinfo=as_of.tzinfo)
+    current["gowri"] = _slot_at(gowri["day"] + gowri["night"], as_of, midnight)
+    current["hora"] = _slot_at(hora["day"] + hora["night"], as_of, midnight)
+    current["active_inauspicious"] = [
+        name
+        for name, period in inauspicious.items()
+        if _slot_at([period], as_of, midnight) is not None
+    ]
+    return current
+
+
 @app.get("/")
 def read_root():
     return {
@@ -2235,8 +2537,14 @@ def panchang_endpoint(request: Request, body: PanchangRequest):
     return compute_panchang(body)
 
 
-def compute_panchang(request: PanchangRequest):
-    """Get complete Tamil Panchang for a given date and location"""
+def compute_panchang(request: PanchangRequest, include_current: bool = True):
+    """
+    Get complete Tamil Panchang for a given date and location.
+
+    The classic fields (tithi, nakshatra, ...) are evaluated at sunrise, the traditional
+    value for the day. ``current`` holds every element as it stands at the requested time
+    (or now); callers that only need the day's values (muhurta scan) can skip it.
+    """
     try:
         # Parse date
         dt = datetime.strptime(request.date, "%Y-%m-%d")
@@ -2346,6 +2654,12 @@ def compute_panchang(request: PanchangRequest):
         yoga_list = get_yoga_transitions(
             sunrise_jd, next_sunrise_jd, request.timezone, request.date
         )
+        karana_list = get_element_transitions(
+            _element_karana, sunrise_jd, next_sunrise_jd, request.timezone, request.date
+        )
+
+        # Time-aware block: every element as it stands at the requested moment (or now).
+        current = get_current_panchang(request, sunrise_jd) if include_current else None
 
         return {
             "date": request.date,
@@ -2372,6 +2686,7 @@ def compute_panchang(request: PanchangRequest):
             "naama_yoga_list": yoga_list,
             "amirthathi_yoga": amirthathi_yoga,
             "karana": karana,
+            "karana_list": karana_list,
             "lagnam": {
                 "sidereal_longitude": round(sun_long, 2),
                 "rasi": [
@@ -2418,6 +2733,7 @@ def compute_panchang(request: PanchangRequest):
             "naal": nokku_naal,
             "special_yoga": special_yoga,
             "chandrashtamam": chandrashtamam,
+            **({"current": current} if include_current else {}),
         }
 
     except ValueError as e:
@@ -2430,7 +2746,10 @@ def compute_panchang(request: PanchangRequest):
 @limiter.limit("60/minute;1000/hour")
 def today_endpoint(request: Request, location: LocationRequest):
     """Rate-limited endpoint: Tamil Panchang for today."""
-    today = date.today().strftime("%Y-%m-%d")
+    # "Today" is the date at the requested location, not the server's date: a server
+    # running in UTC would otherwise serve yesterday's panchang until 05:30 IST.
+    local_now = datetime.now(dt_timezone(timedelta(hours=location.timezone)))
+    today = local_now.strftime("%Y-%m-%d")
     body = PanchangRequest(
         date=today,
         latitude=location.latitude,
@@ -2477,7 +2796,7 @@ def scan_muhurta_dates(request: MuhurtaRequest):
             longitude=request.longitude,
             timezone=request.timezone,
         )
-        panchang = compute_panchang(panchang_request)
+        panchang = compute_panchang(panchang_request, include_current=False)
         verdict = evaluate_muhurta_day(panchang, request.activity)
 
         if verdict["qualifies"]:
@@ -2621,6 +2940,14 @@ async def list_tools() -> list[Tool]:
                         "type": "number",
                         "description": "UTC offset in hours (e.g., 5.5 for IST). Default: 5.5",
                     },
+                    "time": {
+                        "type": "string",
+                        "description": (
+                            "Optional local time HH:MM[:SS] for the time-aware 'current' block "
+                            "(tithi/nakshatra/yoga/karana in force at that moment). "
+                            "Default: now if the date is today, else sunrise."
+                        ),
+                    },
                 },
                 "required": ["date", "latitude", "longitude"],
             },
@@ -2707,6 +3034,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 latitude=arguments.get("latitude"),
                 longitude=arguments.get("longitude"),
                 timezone=arguments.get("timezone", 5.5),
+                time=arguments.get("time"),
             )
             result = compute_panchang(req)
             return [
@@ -2717,12 +3045,13 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
             ]
 
         elif name == "get_today_panchang":
-            today = date.today().strftime("%Y-%m-%d")
+            tz_offset = arguments.get("timezone", 5.5)
+            today = datetime.now(dt_timezone(timedelta(hours=tz_offset))).strftime("%Y-%m-%d")
             req = PanchangRequest(
                 date=today,
                 latitude=arguments.get("latitude"),
                 longitude=arguments.get("longitude"),
-                timezone=arguments.get("timezone", 5.5),
+                timezone=tz_offset,
             )
             result = compute_panchang(req)
             return [
