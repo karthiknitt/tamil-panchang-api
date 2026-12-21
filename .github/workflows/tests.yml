@@ -35,6 +35,9 @@ jobs:
       - name: Run muhurta rule unit tests
         run: uv run python test_muhurta.py
 
+      - name: Run time-aware panchang unit tests
+        run: uv run python test_time_aware.py
+
       - name: Start API server
         run: |
           uv run uvicorn app:app --host 0.0.0.0 --port 8000 &
