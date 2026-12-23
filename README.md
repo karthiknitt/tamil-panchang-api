@@ -49,7 +49,7 @@ This API calculates all these elements **plus extensive additional information**
 - ✅ **Nakshatra** - Lunar mansion (27 divisions) with Tamil names
 - ✅ **Yoga** - Auspicious/inauspicious combinations (27 types)
 - ✅ **Karana** - Half-tithi calculations (11 types)
-- ✅ **Tamil Month** - Solar month (Chithirai to Panguni)
+- ✅ **Tamil Date** - Solar month (Chithirai to Panguni) and day of the month; a month starts on the day of the sankranti if it falls before sunset, otherwise the next day
 - ✅ **Weekday** - In both English and Tamil
 
 #### Astronomical Data
@@ -315,6 +315,7 @@ only by which direction of Nokku Naal nakshatra they require.
       "date": "2026-05-13",
       "weekday": {"tamil": "Budhan", "english": "Wednesday"},
       "tamil_month": "Chithirai",
+      "tamil_day": 30,
       "tithi": {"number": 11, "name": "Ekadasi", "paksha": "Shukla Paksha"},
       "nakshatra": {"number": 26, "name": "Uthirattathi"},
       "special_yoga": {"name": "Siddha", "type": "Auspicious"},
@@ -347,6 +348,7 @@ The API returns a comprehensive JSON response with all panchang data:
     "timezone": 5.5
   },
   "tamil_month": "Karthigai",
+  "tamil_day": 13,
   "weekday": {
     "tamil": "Velli",
     "english": "Friday"

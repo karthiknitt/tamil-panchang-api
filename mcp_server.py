@@ -152,6 +152,8 @@ def format_panchang_markdown(data: dict) -> str:
         lines.append(f"- **Karana:** {data['karana']}")
     if "tamil_month" in data:
         lines.append(f"- **Tamil Month:** {data['tamil_month']}")
+    if "tamil_day" in data:
+        lines.append(f"- **Tamil Date:** {data['tamil_month']} {data['tamil_day']}")
     lines.append("")
 
     # Sun timings

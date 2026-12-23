@@ -38,6 +38,9 @@ jobs:
       - name: Run time-aware panchang unit tests
         run: uv run python test_time_aware.py
 
+      - name: Run Tamil date unit tests
+        run: uv run python test_tamil_date.py
+
       - name: Start API server
         run: |
           uv run uvicorn app:app --host 0.0.0.0 --port 8000 &
