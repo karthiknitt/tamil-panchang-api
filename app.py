@@ -1665,35 +1665,53 @@ def get_sidereal_longitude(tropical_long):
     return sidereal_long
 
 
-def get_tamil_month(sun_long, jd):
+def _solar_month_at_sunset(day, latitude, longitude, timezone):
     """
-    Get Tamil month based on Sun's sidereal position.
-    Tamil months are solar-based (sidereal zodiac), starting with Chithirai when Sun enters Mesha (Aries).
+    Sun's position at sunset of ``day`` (a date at the location).
 
-    Month mapping (0-based index):
-    0 = Chithirai (Mesha/Aries: 0-30°)
-    1 = Vaikasi (Vrishabha/Taurus: 30-60°)
-    2 = Aani (Mithuna/Gemini: 60-90°)
-    3 = Aadi (Kataka/Cancer: 90-120°)
-    4 = Aavani (Simha/Leo: 120-150°)
-    5 = Purattasi (Kanya/Virgo: 150-180°)
-    6 = Aippasi (Tula/Libra: 180-210°)
-    7 = Karthigai (Vrischika/Scorpio: 210-240°)
-    8 = Margazhi (Dhanus/Sagittarius: 240-270°)
-    9 = Thai (Makara/Capricorn: 270-300°)
-    10 = Maasi (Kumbha/Aquarius: 300-330°)
-    11 = Panguni (Meena/Pisces: 330-360°)
+    Returns:
+        tuple: (month_index, degrees) - 0-based Tamil month (0 = Chithirai, Sun in Mesha)
+            and how many degrees the Sun has travelled into that rasi.
     """
-    # Get Lahiri Ayanamsa for the given date
-    ayanamsa = swe.get_ayanamsa_ut(jd)
+    # Searching from local noon finds that date's own sunset at any longitude.
+    noon_jd = julian_day(day.year, day.month, day.day, 12) - timezone / 24
+    status, times = swe.rise_trans(noon_jd, swe.SUN, 2, (longitude, latitude, 0), 0, 0)
+    # No sunset (polar day/night): use 18:00 local time.
+    sunset_jd = times[0] if status == 0 else noon_jd + 0.25
+    sun_long, _, _ = get_sun_moon_positions(sunset_jd)
+    return int(sun_long / 30), sun_long % 30
 
-    # Convert tropical to sidereal longitude
-    sidereal_sun = (sun_long - ayanamsa) % 360
 
-    # Calculate month number based on sidereal position
-    month_num = int(sidereal_sun / 30)
+def get_tamil_date(day, latitude, longitude, timezone):
+    """
+    Get the Tamil calendar date (solar month and day of the month) for a Gregorian date.
 
-    return TAMIL_MONTHS[month_num], sidereal_sun
+    Tamil months are solar: each begins when the Sun enters a new sidereal rasi (sankranti),
+    from Chithirai (Mesha) to Panguni (Meena). By the Tamil Nadu rule, day 1 is the day of
+    the sankranti if it happens before sunset, otherwise the next day. So a day's month is
+    the rasi the Sun occupies at its sunset, not at its sunrise.
+
+    Args:
+        day (date): Gregorian date at the location
+        latitude (float): Latitude in decimal degrees
+        longitude (float): Longitude in decimal degrees
+        timezone (float): UTC offset in hours
+
+    Returns:
+        tuple: (month_name, day_of_month) e.g. ("Margazhi", 8) for 2026-12-23 in Chennai
+    """
+    month, degrees = _solar_month_at_sunset(day, latitude, longitude, timezone)
+
+    # The Sun moves at most 1.02 degrees a day, so at least this many earlier days are in
+    # the same month. Step back over the remaining few to reach day 1.
+    elapsed = int(degrees / 1.02)
+    while (
+        _solar_month_at_sunset(day - timedelta(days=elapsed + 1), latitude, longitude, timezone)[0]
+        == month
+    ):
+        elapsed += 1
+
+    return TAMIL_MONTHS[month], elapsed + 1
 
 
 def get_gowri_panchangam(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone):
@@ -2618,10 +2636,10 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
         # Get special yoga (Amrita/Siddha/Marana) based on weekday and nakshatra
         special_yoga = get_special_yoga(weekday_sunday_start, nakshatra["number"])
 
-        # Get Tamil month (sun_long is already sidereal from get_sun_moon_positions)
-        # Calculate month based on sidereal sun position
-        month_num = int(sun_long / 30)
-        tamil_month = TAMIL_MONTHS[month_num]
+        # Get Tamil month and day of the month (decided by the Sun's rasi at sunset)
+        tamil_month, tamil_day = get_tamil_date(
+            dt.date(), request.latitude, request.longitude, request.timezone
+        )
 
         # Get Rutu (season) based on Tamil month
         rutu = RUTU_NAMES.get(tamil_month, "Unknown")
@@ -2670,6 +2688,7 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
                 "timezone": request.timezone,
             },
             "tamil_month": tamil_month,
+            "tamil_day": tamil_day,
             "rutu": rutu,
             "ayana": ayana,
             "weekday": {
@@ -2805,6 +2824,7 @@ def scan_muhurta_dates(request: MuhurtaRequest):
                     "date": panchang["date"],
                     "weekday": panchang["weekday"],
                     "tamil_month": panchang["tamil_month"],
+                    "tamil_day": panchang["tamil_day"],
                     "tithi": panchang["tithi"],
                     "nakshatra": panchang["nakshatra"],
                     "special_yoga": panchang["special_yoga"],
@@ -2860,6 +2880,8 @@ def format_panchang_response(data: dict) -> str:
         lines.append(f"  Karana: {data['karana']}")
     if "tamil_month" in data:
         lines.append(f"  Tamil Month: {data['tamil_month']}")
+    if "tamil_day" in data:
+        lines.append(f"  Tamil Date: {data['tamil_month']} {data['tamil_day']}")
 
     lines.append("")
     lines.append("☀️ Sun Timings:")
