@@ -51,6 +51,8 @@ This API calculates all these elements **plus extensive additional information**
 - ✅ **Karana** - Half-tithi calculations (11 types)
 - ✅ **Tamil Date** - Solar month (Chithirai to Panguni) and day of the month; a month starts on the day of the sankranti if it falls before sunset, otherwise the next day
 - ✅ **Weekday** - In both English and Tamil
+- ✅ **Festivals and Vrathams** - Pradosham, Ekadasi, Amavasai, Krithigai, Shashti and the main Tamil festivals
+- ✅ **Tamil Script** - Tamil-script names beside the English ones
 
 #### Astronomical Data
 
@@ -83,7 +85,13 @@ This API calculates all these elements **plus extensive additional information**
 
 ### Using Public API (Easiest)
 
-No setup needed! Just use the public endpoint:
+No setup needed! Open a link, or call it from anywhere:
+
+```bash
+curl "https://tamil-panchang-api.vercel.app/api/today?latitude=13.0827&longitude=80.2707"
+```
+
+The same request can be sent as a POST:
 
 ```bash
 curl -X POST "https://tamil-panchang-api.vercel.app/api/today" \
@@ -176,8 +184,9 @@ This application runs **two servers in parallel** within a single Docker contain
 |--------|----------|-------------|----------------|
 | GET | `/health` | Health check | None |
 | GET | `/` | API information | None |
-| POST | `/api/today` | Get today's panchang | None |
-| POST | `/api/panchang` | Get panchang for specific date | None |
+| GET, POST | `/api/today` | Get today's panchang | None |
+| GET, POST | `/api/panchang` | Get panchang for specific date | None |
+| GET | `/api/month` | Every day of a month in short form, with festivals and vrathams | None |
 | POST | `/api/muhurta` | Scan a date range for auspicious Muhurta/Vastu dates | None |
 | GET | `/docs` | Interactive Swagger UI | None |
 | GET | `/redoc` | Alternative ReDoc docs | None |
@@ -213,6 +222,9 @@ async with sse_client("http://localhost:8001/sse") as (read, write):
 
 Get complete panchang information for any date and location.
 
+The same fields work as a link, which browsers and the CDN can cache:
+`/api/panchang?date=2025-11-28&latitude=13.0827&longitude=80.2707&timezone=5.5`
+
 **Request Body:**
 
 ```json
@@ -240,6 +252,9 @@ Convenience endpoint for today's date **at the requested location** (the date is
 worked out in the request's `timezone`, not the server's). Its `current` block always
 describes the present moment, so a display that polls this endpoint sees the
 nakshatra, tithi, etc. change as soon as they change.
+
+As a link: `/api/today?latitude=13.0827&longitude=80.2707&timezone=5.5`. A link's answer
+can be up to a minute old, because it is cached; a POST is always worked out afresh.
 
 **Request Body:**
 
@@ -332,6 +347,46 @@ Because a full Panchanga Shuddhi check is genuinely strict (this mirrors
 how Tamil almanacs list only a handful of "good dates" per month for major
 events), it's normal for `qualifying_count` to be low, or even zero, over a
 short range — widen the date range if no dates qualify.
+
+#### 4. GET `/api/month` - A Whole Month
+
+`/api/month?year=2026&month=11&latitude=13.0827&longitude=80.2707&timezone=5.5`
+
+Returns `days`, one short entry per date: `weekday`, Tamil date, `sunrise`, `sunset`, the
+`tithi` and `nakshatra` at sunrise with when they end, `special_yoga`, `rahu_kalam`,
+`yamagandam`, `gulikai_kalam` and `festivals`.
+
+### Festivals and Vrathams
+
+`festivals` in `/api/panchang`, `/api/today` and each day of `/api/month` lists what falls
+on that date, or is empty:
+
+```json
+"festivals": [
+  {"id": "vaikunta_ekadasi", "name": "Vaikunta Ekadasi", "tamil": "வைகுண்ட ஏகாதசி", "type": "festival"},
+  {"id": "ekadasi", "name": "Ekadasi", "tamil": "ஏகாதசி", "type": "vratham"}
+]
+```
+
+- **Vrathams** (`type: "vratham"`): `pradosham`, `ekadasi`, `amavasai`, `pournami`,
+  `sankatahara_chaturthi`, `chaturthi`, `shashti`, `shivaratri`, `krithigai`.
+- **Festivals** (`type: "festival"`): Bhogi, the three Pongal days, Thai Poosam, Masi Magam,
+  Maha Shivaratri, Panguni Uthiram, Tamil New Year, Rama Navami, Chitra Pournami, Vaikasi
+  Visakam, Aadi Perukku, Aadi Pooram, Varalakshmi Vratham, Krishna Jayanthi, Vinayagar
+  Chaturthi, Ayudha Pooja, Vijayadasami, Deepavali, Skanda Shashti, Karthigai Deepam, Vaikunta
+  Ekadasi, Arudra Darshan, and the Amavasai and Krithigai days that have their own name.
+
+The dates are worked out for the location by the thirukanitha method and checked against a
+published Chennai almanac for 2026 and the Tamil Nadu holiday lists for 2025 to 2027. Temples
+and families that follow a vakya almanac can keep a different day. For example, the holiday
+for Pongal 2026 was 15 January, while by thirukanitha it is the 14th. `ekadasi` is the general
+(Smartha) day; Vaishnavas sometimes fast a day later.
+
+### Tamil-Script Names
+
+`tithi`, `nakshatra`, `naama_yoga`, `karana` and `moon_sign` have a `tamil` name in script,
+here, in their lists and in `current`. The Tamil month is in `tamil_month_script` and the
+weekday in `weekday.tamil_script`; `weekday.tamil` stays in English letters ("Sani").
 
 ### Response Structure
 
@@ -1017,6 +1072,7 @@ Based on nakshatra, determines suitable activities:
 - **[docker-compose.standalone.yml](docker-compose.standalone.yml)** - Local/testing deployment
 - **[test_api.py](test_api.py)** - API testing script
 - **[test_almanac.py](test_almanac.py)** - Comparison with published almanacs across cities and days
+- **[test_festivals.py](test_festivals.py)** - Festival dates, the month call, links and Tamil-script names
 
 
 ## 🤝 Contributing
@@ -1046,6 +1102,7 @@ uv run ruff format --check .
 uv run uvicorn app:app --host 0.0.0.0 --port 8000 &
 sleep 5
 uv run python test_almanac.py
+uv run python test_festivals.py
 uv run python test_api.py
 ```
 
