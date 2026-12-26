@@ -4,6 +4,7 @@ Test script for Tamil Panchang API
 """
 
 import json
+import sys
 
 import requests
 
@@ -13,7 +14,8 @@ API_BASE_URL = "http://localhost:8000"
 def test_health():
     """Test health endpoint"""
     print("Testing /health endpoint...")
-    response = requests.get(f"{API_BASE_URL}/health")
+    response = requests.get(f"{API_BASE_URL}/health", timeout=10)
+    assert response.status_code == 200, response.text
     print(f"Status: {response.status_code}")
     print(f"Response: {response.json()}")
     print()
@@ -108,8 +110,10 @@ def main():
     except requests.exceptions.ConnectionError:
         print("❌ Error: Could not connect to API")
         print("Make sure the API is running: docker-compose up -d")
+        sys.exit(1)
     except Exception as e:
-        print(f"❌ Error: {e}")
+        print(f"❌ {type(e).__name__}: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
