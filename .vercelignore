@@ -16,6 +16,8 @@ mcp_server_stdio.py
 supervisord.conf
 test_api.py
 test_mcp.py
+test_almanac.py
+test_almanac_data.json
 Dockerfile
 docker-compose.standalone.yml
 SECURITY.md

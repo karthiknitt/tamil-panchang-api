@@ -2,14 +2,14 @@
 
 > Free, open-source Tamil Panchang API with comprehensive astronomical calculations and AI agent integration
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Docker](https://img.shields.io/badge/docker-ready-blue.svg)](https://www.docker.com/)
 [![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green)](https://fastapi.tiangolo.com/)
 [![MCP](https://img.shields.io/badge/MCP-Enabled-purple)](https://modelcontextprotocol.io)
 [![API Status](https://img.shields.io/badge/status-active-success.svg)](http://localhost:8000/health)
 
-🌐 **Live API:** [panchang.karthikwrites.com](https://panchang.karthikwrites.com/docs)
+🌐 **Live API:** [tamil-panchang-api.vercel.app](https://tamil-panchang-api.vercel.app/docs)
 
 ## 🎯 Overview
 
@@ -28,7 +28,7 @@ This API calculates all these elements **plus extensive additional information**
 
 ### ✨ Key Features
 
-- 🆓 **Free & Open Source** - No API keys, no subscriptions, MIT licensed
+- 🆓 **Free & Open Source** - No API keys, no subscriptions, AGPL-3.0 licensed
 - 🎯 **Highly Accurate** - Swiss Ephemeris calculations with Drik Panchanga method
 - 🇮🇳 **Tamil Format** - Authentic South Indian panchang with Tamil names
 - ⚡ **Fast** - 100-300ms average response time
@@ -51,6 +51,8 @@ This API calculates all these elements **plus extensive additional information**
 - ✅ **Karana** - Half-tithi calculations (11 types)
 - ✅ **Tamil Date** - Solar month (Chithirai to Panguni) and day of the month; a month starts on the day of the sankranti if it falls before sunset, otherwise the next day
 - ✅ **Weekday** - In both English and Tamil
+- ✅ **Festivals and Vrathams** - Pradosham, Ekadasi, Amavasai, Krithigai, Shashti and the main Tamil festivals
+- ✅ **Tamil Script** - Tamil-script names beside the English ones
 
 #### Astronomical Data
 
@@ -64,7 +66,7 @@ This API calculates all these elements **plus extensive additional information**
 - ⏰ **Rahu Kalam** - Period ruled by Rahu (~90 minutes daily)
 - ⏰ **Yamagandam** - Period ruled by Yama (~90 minutes daily)
 - ⏰ **Gulikai Kalam** - Period ruled by Saturn's son (~90 minutes daily)
-- ⏰ **Dhurmuhurtham** - Inauspicious muhurtam (~48 minutes daily)
+- ⏰ **Dhurmuhurtham** - Inauspicious muhurtams (one or two a day, ~48 minutes each)
 
 #### Auspicious Timings (Good Times)
 
@@ -83,10 +85,16 @@ This API calculates all these elements **plus extensive additional information**
 
 ### Using Public API (Easiest)
 
-No setup needed! Just use the public endpoint:
+No setup needed! Open a link, or call it from anywhere:
 
 ```bash
-curl -X POST "https://panchang.karthikwrites.com/api/today" \
+curl "https://tamil-panchang-api.vercel.app/api/today?latitude=13.0827&longitude=80.2707"
+```
+
+The same request can be sent as a POST:
+
+```bash
+curl -X POST "https://tamil-panchang-api.vercel.app/api/today" \
   -H "Content-Type: application/json" \
   -d '{"latitude":13.0827,"longitude":80.2707,"timezone":5.5}'
 ```
@@ -104,7 +112,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "tamil-panchang": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://panchang.karthikwrites.com/mcp/sse"]
+      "args": ["-y", "mcp-remote", "https://tamil-panchang-api.vercel.app/mcp/sse"]
     }
   }
 }
@@ -176,8 +184,9 @@ This application runs **two servers in parallel** within a single Docker contain
 |--------|----------|-------------|----------------|
 | GET | `/health` | Health check | None |
 | GET | `/` | API information | None |
-| POST | `/api/today` | Get today's panchang | None |
-| POST | `/api/panchang` | Get panchang for specific date | None |
+| GET, POST | `/api/today` | Get today's panchang | None |
+| GET, POST | `/api/panchang` | Get panchang for specific date | None |
+| GET | `/api/month` | Every day of a month in short form, with festivals and vrathams | None |
 | POST | `/api/muhurta` | Scan a date range for auspicious Muhurta/Vastu dates | None |
 | GET | `/docs` | Interactive Swagger UI | None |
 | GET | `/redoc` | Alternative ReDoc docs | None |
@@ -213,6 +222,9 @@ async with sse_client("http://localhost:8001/sse") as (read, write):
 
 Get complete panchang information for any date and location.
 
+The same fields work as a link, which browsers and the CDN can cache:
+`/api/panchang?date=2025-11-28&latitude=13.0827&longitude=80.2707&timezone=5.5`
+
 **Request Body:**
 
 ```json
@@ -240,6 +252,9 @@ Convenience endpoint for today's date **at the requested location** (the date is
 worked out in the request's `timezone`, not the server's). Its `current` block always
 describes the present moment, so a display that polls this endpoint sees the
 nakshatra, tithi, etc. change as soon as they change.
+
+As a link: `/api/today?latitude=13.0827&longitude=80.2707&timezone=5.5`. A link's answer
+can be up to a minute old, because it is cached; a POST is always worked out afresh.
 
 **Request Body:**
 
@@ -293,7 +308,7 @@ Every activity also applies these **general Panchanga Shuddhi checks**:
 - Rejects Rikta tithis (4th, 9th, 14th of either paksha)
 - Rejects Vishti (Bhadra) karana
 - Rejects an inauspicious Amirthathi Yoga
-- Rejects a Marana special yoga (see [Special Yogas](#special-yogas))
+- Rejects a Marana or Prabalarishta special yoga (see [Special Yogas](#special-yogas))
 
 These rules follow Tamil traditional almanac convention and reuse this
 repo's existing classification tables rather than a separate ruleset —
@@ -332,6 +347,46 @@ Because a full Panchanga Shuddhi check is genuinely strict (this mirrors
 how Tamil almanacs list only a handful of "good dates" per month for major
 events), it's normal for `qualifying_count` to be low, or even zero, over a
 short range — widen the date range if no dates qualify.
+
+#### 4. GET `/api/month` - A Whole Month
+
+`/api/month?year=2026&month=11&latitude=13.0827&longitude=80.2707&timezone=5.5`
+
+Returns `days`, one short entry per date: `weekday`, Tamil date, `sunrise`, `sunset`, the
+`tithi` and `nakshatra` at sunrise with when they end, `special_yoga`, `rahu_kalam`,
+`yamagandam`, `gulikai_kalam` and `festivals`.
+
+### Festivals and Vrathams
+
+`festivals` in `/api/panchang`, `/api/today` and each day of `/api/month` lists what falls
+on that date, or is empty:
+
+```json
+"festivals": [
+  {"id": "vaikunta_ekadasi", "name": "Vaikunta Ekadasi", "tamil": "வைகுண்ட ஏகாதசி", "type": "festival"},
+  {"id": "ekadasi", "name": "Ekadasi", "tamil": "ஏகாதசி", "type": "vratham"}
+]
+```
+
+- **Vrathams** (`type: "vratham"`): `pradosham`, `ekadasi`, `amavasai`, `pournami`,
+  `sankatahara_chaturthi`, `chaturthi`, `shashti`, `shivaratri`, `krithigai`.
+- **Festivals** (`type: "festival"`): Bhogi, the three Pongal days, Thai Poosam, Masi Magam,
+  Maha Shivaratri, Panguni Uthiram, Tamil New Year, Rama Navami, Chitra Pournami, Vaikasi
+  Visakam, Aadi Perukku, Aadi Pooram, Varalakshmi Vratham, Krishna Jayanthi, Vinayagar
+  Chaturthi, Ayudha Pooja, Vijayadasami, Deepavali, Skanda Shashti, Karthigai Deepam, Vaikunta
+  Ekadasi, Arudra Darshan, and the Amavasai and Krithigai days that have their own name.
+
+The dates are worked out for the location by the thirukanitha method and checked against a
+published Chennai almanac for 2026 and the Tamil Nadu holiday lists for 2025 to 2027. Temples
+and families that follow a vakya almanac can keep a different day. For example, the holiday
+for Pongal 2026 was 15 January, while by thirukanitha it is the 14th. `ekadasi` is the general
+(Smartha) day; Vaishnavas sometimes fast a day later.
+
+### Tamil-Script Names
+
+`tithi`, `nakshatra`, `naama_yoga`, `karana` and `moon_sign` have a `tamil` name in script,
+here, in their lists and in `current`. The Tamil month is in `tamil_month_script` and the
+weekday in `weekday.tamil_script`; `weekday.tamil` stays in English letters ("Sani").
 
 ### Response Structure
 
@@ -390,7 +445,7 @@ The API returns a comprehensive JSON response with all panchang data:
   },
   "karana": {
     "number": 23,
-    "name": "Balava"
+    "name": "Bava"
   },
   "sun_sign": {
     "longitude": 245.67,
@@ -407,10 +462,15 @@ The API returns a comprehensive JSON response with all panchang data:
     "yamagandam": {"start": "15:15:00", "end": "16:45:00"},
     "gulikai_kalam": {"start": "07:45:00", "end": "09:15:00"},
     "dhurmuhurtham": {
-      "start": "08:30:00",
-      "end": "09:18:00",
-      "muhurta_number": 6,
-      "duration_minutes": 48
+      "start": "08:33:00",
+      "end": "09:19:00",
+      "muhurta_number": 4,
+      "part": "day",
+      "duration_minutes": 46,
+      "periods": [
+        {"start": "08:33:00", "end": "09:19:00", "muhurta_number": 4, "part": "day", "duration_minutes": 46},
+        {"start": "12:24:00", "end": "13:10:00", "muhurta_number": 9, "part": "day", "duration_minutes": 46}
+      ]
     }
   },
   "gowri_panchangam": {
@@ -453,7 +513,7 @@ The API returns a comprehensive JSON response with all panchang data:
     "advice": "If your birth Moon (Janma Rasi) is Kumbha..."
   },
   "karana_list": [
-    {"number": 24, "name": "Kaulava", "start": "07:00:54", "end": "17:36:53"}
+    {"number": 24, "name": "Balava", "start": "07:00:54", "end": "17:36:53"}
   ],
   "current": { "...": "see below" }
 }
@@ -685,7 +745,7 @@ This API is free for everyone:
 #### JavaScript/TypeScript
 
 ```javascript
-const panchang = await fetch('https://panchang.karthikwrites.com/api/today', {
+const panchang = await fetch('https://tamil-panchang-api.vercel.app/api/today', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ latitude: 13.0827, longitude: 80.2707, timezone: 5.5 })
@@ -700,7 +760,7 @@ console.log(`Today's Nakshatra: ${panchang.nakshatra.name}`);
 import requests
 
 panchang = requests.post(
-    'https://panchang.karthikwrites.com/api/today',
+    'https://tamil-panchang-api.vercel.app/api/today',
     json={'latitude': 13.0827, 'longitude': 80.2707, 'timezone': 5.5}
 ).json()
 
@@ -710,7 +770,7 @@ print(f"Today's Tithi: {panchang['tithi']['name']}")
 #### cURL
 
 ```bash
-curl -X POST "https://panchang.karthikwrites.com/api/panchang" \
+curl -X POST "https://tamil-panchang-api.vercel.app/api/panchang" \
   -H "Content-Type: application/json" \
   -d '{
     "date": "2025-12-25",
@@ -733,7 +793,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "tamil-panchang": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://panchang.karthikwrites.com/mcp/sse"]
+      "args": ["-y", "mcp-remote", "https://tamil-panchang-api.vercel.app/mcp/sse"]
     }
   }
 }
@@ -766,7 +826,7 @@ If running the API locally, use:
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 
-async with sse_client("https://panchang.karthikwrites.com/mcp/sse") as (read, write):
+async with sse_client("https://tamil-panchang-api.vercel.app/mcp/sse") as (read, write):
     async with ClientSession(read, write) as session:
         # Get today's panchang
         result = await session.call_tool(
@@ -792,7 +852,7 @@ Create automated workflows with n8n:
 ```json
 {
   "method": "POST",
-  "url": "https://panchang.karthikwrites.com/api/today",
+  "url": "https://tamil-panchang-api.vercel.app/api/today",
   "body": {
     "latitude": 13.0827,
     "longitude": 80.2707,
@@ -866,6 +926,7 @@ The API uses **Lahiri Ayanamsa** to convert tropical to sidereal longitudes. Cur
 - **Formula:** `(Moon longitude - Sun longitude) mod 360 / 6`
 - **Each karana:** 6° (half of tithi)
 - **11 karanas:** 7 movable (repeating) + 4 fixed
+- **Order:** Kimstughna opens the lunar month, Bava to Vishti repeat 8 times, then Shakuni, Chatushpada and Naga
 
 ### Inauspicious Timings
 
@@ -889,17 +950,18 @@ The API uses **Lahiri Ayanamsa** to convert tropical to sidereal longitudes. Cur
 
 *Times shown are approximate for a typical sunrise at 06:15 and sunset at 18:00*
 
-#### Dhurmuhurtham (30-Part Division)
+#### Dhurmuhurtham (15-Part Division)
 
-1. Divide daylight into 30 muhurtas
-2. Each muhurta ≈ 48 minutes
-3. Select muhurta based on weekday
+1. Divide the day (sunrise to sunset) into 15 muhurtas of about 48 minutes, and the night likewise
+2. Select the muhurtas for the weekday
 
-**Muhurta positions:** Sunday=14th, Monday=12th, Tuesday=11th, Wednesday=10th, Thursday=9th, Friday=6th, Saturday=8th
+**Muhurta positions:** Sunday=14th, Monday=9th and 12th, Tuesday=4th and 7th of the night, Wednesday=8th, Thursday=6th and 12th, Friday=4th and 9th, Saturday=1st and 2nd
+
+`dhurmuhurtham.periods` lists every period of the day. The other `dhurmuhurtham` fields describe the first one.
 
 ### Special Yogas
 
-**Amrita, Siddha, Marana** are based on **fixed weekday-nakshatra combinations:**
+**Amrita, Siddha, Marana, Prabalarishta** are based on **fixed weekday-nakshatra combinations:**
 
 - **Amrita (அமிர்தம்):** Highly auspicious - "Nectar-like"
   - Best for: Marriages, housewarming, starting ventures
@@ -910,7 +972,13 @@ The API uses **Lahiri Ayanamsa** to convert tropical to sidereal longitudes. Cur
 - **Marana (மரணம்):** Inauspicious - "Death-like"
   - Avoid: New ventures, marriages, major decisions
 
-Example: Sunday + Karthigai = Amrita, Sunday + Aswini = Marana
+- **Prabalarishta (பிரபலாரிஷ்டம்):** Highly inauspicious - worse than Marana
+  - Avoid: All auspicious activities
+
+Example: Sunday + Moolam = Amrita, Sunday + Aswini = Siddha, Sunday + Bharani = Prabalarishta
+
+`special_yoga` is what Tamil calendars print as Amirthathi yogam. The `amirthathi_yoga` field is
+the separate 28-name Anandadi yoga (Ananda, Kaladanda, Dhumra, ...), also from weekday and nakshatra.
 
 ### Nokku Naal (Direction Classification)
 
@@ -1003,6 +1071,8 @@ Based on nakshatra, determines suitable activities:
 - **[docker-compose.yml](docker-compose.yml)** - Production deployment with Traefik
 - **[docker-compose.standalone.yml](docker-compose.standalone.yml)** - Local/testing deployment
 - **[test_api.py](test_api.py)** - API testing script
+- **[test_almanac.py](test_almanac.py)** - Comparison with published almanacs across cities and days
+- **[test_festivals.py](test_festivals.py)** - Festival dates, the month call, links and Tamil-script names
 
 
 ## 🤝 Contributing
@@ -1031,6 +1101,8 @@ uv run ruff format --check .
 # Start API server and run tests
 uv run uvicorn app:app --host 0.0.0.0 --port 8000 &
 sleep 5
+uv run python test_almanac.py
+uv run python test_festivals.py
 uv run python test_api.py
 ```
 
@@ -1042,7 +1114,12 @@ docker-compose -f docker-compose.standalone.yml up -d --build
 
 ## 📄 License
 
-MIT License - Free to use, modify, and distribute
+GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may use, modify and
+distribute it, but if you distribute a modified copy or run one as a network service, you must
+offer its users the source code under the same licence.
+
+This project uses the [Swiss Ephemeris](https://www.astro.com/swisseph/) through pyswisseph and
+ships its data files (`ephe/`), which are licensed under the AGPL by Astrodienst AG.
 
 **Copyright (c) 2025 Karthik**
 
@@ -1058,7 +1135,7 @@ See [LICENSE](LICENSE) file for details.
 
 ## 📞 Support & Contact
 
-- 📖 [Live API Documentation](https://panchang.karthikwrites.com/docs)
+- 📖 [Live API Documentation](https://tamil-panchang-api.vercel.app/docs)
 - 🐛 [Report Issues](https://github.com/karthiknitt/tamil-panchang-api/issues)
 - 💬 [GitHub Discussions](https://github.com/karthiknitt/tamil-panchang-api/discussions)
 - 📧 [Contact](https://karthikwrites.com)
@@ -1077,4 +1154,4 @@ If this project helps you:
 
 **Made with ❤️ for the Tamil community**
 
-[Live API](https://panchang.karthikwrites.com) | [Documentation](https://panchang.karthikwrites.com/docs) | [Blog](https://karthikwrites.com)
+[Live API](https://tamil-panchang-api.vercel.app) | [Documentation](https://tamil-panchang-api.vercel.app/docs) | [Blog](https://karthikwrites.com)

@@ -1,10 +1,11 @@
 import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import timezone as dt_timezone
+from typing import Annotated
 
 import swisseph as swe
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -15,10 +16,21 @@ from pydantic import BaseModel, Field, field_validator
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 
+# The AGPL (section 13) requires a network service to offer its users the source code.
+# If you run a modified copy, point this at your own source.
+SOURCE_URL = "https://github.com/karthiknitt/tamil-panchang-api"
+
 app = FastAPI(
     title="Tamil Panchang API",
-    description="Self-hosted Tamil Panchang API using Drik Panchanga calculations",
+    description=(
+        "Self-hosted Tamil Panchang API using Drik Panchanga calculations. "
+        f"Source code: {SOURCE_URL}"
+    ),
     version="1.0.0",
+    license_info={
+        "name": "AGPL-3.0-or-later",
+        "url": "https://www.gnu.org/licenses/agpl-3.0.html",
+    },
 )
 
 # Enable CORS for public API consumers (no cookies/credentials in this API)
@@ -138,6 +150,11 @@ class LocationRequest(BaseModel):
     timezone: float = Field(5.5, ge=-12, le=14)
 
 
+class MonthRequest(LocationRequest):
+    year: int = Field(..., ge=1900, le=2100)
+    month: int = Field(..., ge=1, le=12)
+
+
 # Tamil month names
 TAMIL_MONTHS = [
     "Chithirai",
@@ -253,40 +270,197 @@ KARANAS = [
 # Weekday names (Tamil)
 WEEKDAYS_TAMIL = ["Gnayiru", "Thingal", "Sevvai", "Budhan", "Viyazhan", "Velli", "Sani"]
 
-# Amirthathi Yoga names (27 yogas based on weekday + nakshatra)
-AMIRTHATHI_YOGAS = [
-    "Amirtha",
-    "Siddha",
-    "Marana",
-    "Kana",
-    "Uttama",
-    "Arishta",
-    "Sobhana",
-    "Dhana",
-    "Vradhi",
-    "Sowmya",
-    "Atiganda",
-    "Kalana",
-    "Mudgara",
-    "Kala",
-    "Bava",
-    "Huthasana",
-    "Varuna",
-    "Vishkamba",
-    "Vajra",
-    "Siddhi",
-    "Vyatipata",
-    "Parigha",
-    "Siva",
-    "Sadhya",
-    "Brahma",
-    "Indra",
-    "Vaidhriti",
+# Names in Tamil script, in the same order as the lists above. Tithi 15 and 30 have their
+# own names (Pournami, Amavasai), so they are not in the list.
+TAMIL_MONTHS_SCRIPT = [
+    "சித்திரை",
+    "வைகாசி",
+    "ஆனி",
+    "ஆடி",
+    "ஆவணி",
+    "புரட்டாசி",
+    "ஐப்பசி",
+    "கார்த்திகை",
+    "மார்கழி",
+    "தை",
+    "மாசி",
+    "பங்குனி",
 ]
 
-# Amirthathi Yoga lookup table based on weekday and nakshatra
-# Formula: (weekday + nakshatra - 1) % 27
-# This gives the yoga index (0-26)
+NAKSHATRAS_SCRIPT = [
+    "அஸ்வினி",
+    "பரணி",
+    "கார்த்திகை",
+    "ரோகிணி",
+    "மிருகசீரிடம்",
+    "திருவாதிரை",
+    "புனர்பூசம்",
+    "பூசம்",
+    "ஆயில்யம்",
+    "மகம்",
+    "பூரம்",
+    "உத்திரம்",
+    "ஹஸ்தம்",
+    "சித்திரை",
+    "சுவாதி",
+    "விசாகம்",
+    "அனுஷம்",
+    "கேட்டை",
+    "மூலம்",
+    "பூராடம்",
+    "உத்திராடம்",
+    "திருவோணம்",
+    "அவிட்டம்",
+    "சதயம்",
+    "பூரட்டாதி",
+    "உத்திரட்டாதி",
+    "ரேவதி",
+]
+
+TITHIS_SCRIPT = [
+    "பிரதமை",
+    "துவிதியை",
+    "திருதியை",
+    "சதுர்த்தி",
+    "பஞ்சமி",
+    "சஷ்டி",
+    "சப்தமி",
+    "அஷ்டமி",
+    "நவமி",
+    "தசமி",
+    "ஏகாதசி",
+    "துவாதசி",
+    "திரயோதசி",
+    "சதுர்த்தசி",
+]
+
+YOGAS_SCRIPT = [
+    "விஷ்கம்பம்",
+    "பிரீதி",
+    "ஆயுஷ்மான்",
+    "சௌபாக்கியம்",
+    "சோபனம்",
+    "அதிகண்டம்",
+    "சுகர்மம்",
+    "திருதி",
+    "சூலம்",
+    "கண்டம்",
+    "விருத்தி",
+    "துருவம்",
+    "வியாகாதம்",
+    "ஹர்ஷணம்",
+    "வஜ்ரம்",
+    "சித்தி",
+    "வியதீபாதம்",
+    "வரியான்",
+    "பரிகம்",
+    "சிவம்",
+    "சித்தம்",
+    "சாத்தியம்",
+    "சுபம்",
+    "சுப்பிரம்",
+    "பிராமியம்",
+    "ஐந்திரம்",
+    "வைதிருதி",
+]
+
+KARANAS_SCRIPT = [
+    "பவம்",
+    "பாலவம்",
+    "கௌலவம்",
+    "தைதுலம்",
+    "கரசை",
+    "வணிசை",
+    "பத்திரை",
+    "சகுனி",
+    "சதுஷ்பாதம்",
+    "நாகவம்",
+    "கிம்ஸ்துக்கினம்",
+]
+
+WEEKDAYS_SCRIPT = [
+    "ஞாயிறு",
+    "திங்கள்",
+    "செவ்வாய்",
+    "புதன்",
+    "வியாழன்",
+    "வெள்ளி",
+    "சனி",
+]
+
+RASIS_SCRIPT = [
+    "மேஷம்",
+    "ரிஷபம்",
+    "மிதுனம்",
+    "கடகம்",
+    "சிம்மம்",
+    "கன்னி",
+    "துலாம்",
+    "விருச்சிகம்",
+    "தனுசு",
+    "மகரம்",
+    "கும்பம்",
+    "மீனம்",
+]
+
+
+def tithi_script(number):
+    """Tamil-script name of tithi 1-30."""
+    if number == 15:
+        return "பௌர்ணமி"
+    if number == 30:
+        return "அமாவாசை"
+    return TITHIS_SCRIPT[(number - 1) % 15]
+
+
+# The 28 Anandadi yogas (returned as "amirthathi_yoga"), from weekday + nakshatra.
+AMIRTHATHI_YOGAS = [
+    "Ananda",
+    "Kaladanda",
+    "Dhumra",
+    "Dhata",
+    "Saumya",
+    "Dhwanksha",
+    "Dhwaja",
+    "Srivatsa",
+    "Vajra",
+    "Mudgara",
+    "Chhatra",
+    "Mitra",
+    "Manasa",
+    "Padma",
+    "Lambaka",
+    "Utpata",
+    "Mrityu",
+    "Kana",
+    "Siddhi",
+    "Shubha",
+    "Amrita",
+    "Musala",
+    "Gada",
+    "Matanga",
+    "Rakshasa",
+    "Chara",
+    "Sthira",
+    "Pravardhamana",
+]
+
+# Avoided for their whole length (Muhurta Chintamani).
+AMIRTHATHI_INAUSPICIOUS = {"Kaladanda", "Utpata", "Mrityu", "Rakshasa"}
+
+# Only the opening part is avoided, so neither good nor bad for the whole period.
+AMIRTHATHI_NEUTRAL = {
+    "Dhumra",
+    "Dhwanksha",
+    "Vajra",
+    "Mudgara",
+    "Padma",
+    "Lambaka",
+    "Kana",
+    "Musala",
+    "Gada",
+    "Chara",
+}
 
 # Rutu (Season) names based on Tamil solar months
 RUTU_NAMES = {
@@ -520,214 +694,48 @@ SAMA_NOKKU_NAKSHATRAS = [
     "Revathi",
 ]
 
-# Special Yogas: Amrita, Siddha, Marana based on weekday + nakshatra combination
-# Format: {weekday: {nakshatra_index: yoga_type}}
-# Sunday=0, Monday=1, Tuesday=2, Wednesday=3, Thursday=4, Friday=5, Saturday=6
-# Amrita = Auspicious (Nectar), Siddha = Auspicious (Success), Marana = Inauspicious (Death-like)
+# Special yogas (Tamil "Amirthathi yogam") from weekday + nakshatra: one row per nakshatra,
+# one letter per weekday from Sunday to Saturday.
+# A = Amrita, S = Siddha (auspicious); M = Marana, P = Prabalarishta (inauspicious).
+_SPECIAL_YOGA_ROWS = [
+    # SMTWTFS
+    "SSSMAAS",  # Aswini
+    "PSSSSSS",  # Bharani
+    "SMSAMSS",  # Karthigai
+    "SAASMMA",  # Rohini
+    "SSSSMSS",  # Mirugasiridam
+    "SSMSMSS",  # Thiruvathirai
+    "SASSASS",  # Punarpoosam
+    "SSSSSMS",  # Poosam
+    "SSSSSMM",  # Ayilyam
+    "MMSSAMA",  # Makam
+    "SSSASSS",  # Puram
+    "ASAAMSM",  # Uthiram
+    "SSSMSAM",  # Hastham
+    "SPSSSSM",  # Chithirai
+    "SASSASS",  # Swathi
+    "MMMSSSS",  # Visakam
+    "MSSSSSS",  # Anusham
+    "MSMSPMS",  # Kettai
+    "ASAMSAS",  # Moolam
+    "SMSASPS",  # Pooradam
+    "AMPASSS",  # Uthiradam
+    "AASSSMS",  # Thiruvonam
+    "MSSPSSS",  # Avittam
+    "SSMSMSA",  # Sadayam
+    "SMMASSM",  # Poorattathi
+    "ASASSSS",  # Uthirattathi
+    "ASSMSSP",  # Revathi
+]
+_SPECIAL_YOGA_LETTERS = {"A": "Amrita", "S": "Siddha", "M": "Marana", "P": "Prabalarishta"}
+
+# {weekday (Sunday=0): {nakshatra_index: yoga name}}
 SPECIAL_YOGAS = {
-    0: {  # Sunday - Gnayiru
-        0: "Marana",
-        1: "Siddha",
-        2: "Amrita",
-        3: "Marana",
-        4: "Siddha",
-        5: "Marana",
-        6: "Siddha",
-        7: "Amrita",
-        8: "Marana",
-        9: "Siddha",
-        10: "Marana",
-        11: "Siddha",
-        12: "Amrita",
-        13: "Marana",
-        14: "Siddha",
-        15: "Marana",
-        16: "Siddha",
-        17: "Amrita",
-        18: "Marana",
-        19: "Siddha",
-        20: "Marana",
-        21: "Amrita",
-        22: "Marana",
-        23: "Siddha",
-        24: "Marana",
-        25: "Siddha",
-        26: "Amrita",
-    },
-    1: {  # Monday - Thingal
-        0: "Amrita",
-        1: "Marana",
-        2: "Siddha",
-        3: "Marana",
-        4: "Amrita",
-        5: "Siddha",
-        6: "Marana",
-        7: "Siddha",
-        8: "Amrita",
-        9: "Marana",
-        10: "Siddha",
-        11: "Marana",
-        12: "Siddha",
-        13: "Amrita",
-        14: "Marana",
-        15: "Siddha",
-        16: "Marana",
-        17: "Siddha",
-        18: "Amrita",
-        19: "Marana",
-        20: "Siddha",
-        21: "Marana",
-        22: "Amrita",
-        23: "Marana",
-        24: "Siddha",
-        25: "Marana",
-        26: "Siddha",
-    },
-    2: {  # Tuesday - Sevvai
-        0: "Siddha",
-        1: "Amrita",
-        2: "Marana",
-        3: "Siddha",
-        4: "Marana",
-        5: "Amrita",
-        6: "Siddha",
-        7: "Marana",
-        8: "Siddha",
-        9: "Amrita",
-        10: "Marana",
-        11: "Siddha",
-        12: "Marana",
-        13: "Siddha",
-        14: "Amrita",
-        15: "Marana",
-        16: "Siddha",
-        17: "Marana",
-        18: "Siddha",
-        19: "Amrita",
-        20: "Marana",
-        21: "Siddha",
-        22: "Siddha",
-        23: "Amrita",
-        24: "Marana",
-        25: "Siddha",
-        26: "Marana",
-    },
-    3: {  # Wednesday - Budhan
-        0: "Marana",
-        1: "Siddha",
-        2: "Amrita",
-        3: "Marana",
-        4: "Siddha",
-        5: "Marana",
-        6: "Amrita",
-        7: "Siddha",
-        8: "Marana",
-        9: "Siddha",
-        10: "Amrita",
-        11: "Marana",
-        12: "Siddha",
-        13: "Marana",
-        14: "Siddha",
-        15: "Amrita",
-        16: "Marana",
-        17: "Siddha",
-        18: "Marana",
-        19: "Siddha",
-        20: "Amrita",
-        21: "Marana",
-        22: "Siddha",
-        23: "Marana",
-        24: "Amrita",
-        25: "Siddha",
-        26: "Marana",
-    },
-    4: {  # Thursday - Viyazhan
-        0: "Siddha",
-        1: "Marana",
-        2: "Siddha",
-        3: "Amrita",
-        4: "Marana",
-        5: "Siddha",
-        6: "Marana",
-        7: "Marana",
-        8: "Amrita",
-        9: "Siddha",
-        10: "Marana",
-        11: "Amrita",
-        12: "Marana",
-        13: "Siddha",
-        14: "Marana",
-        15: "Siddha",
-        16: "Amrita",
-        17: "Marana",
-        18: "Siddha",
-        19: "Marana",
-        20: "Siddha",
-        21: "Siddha",
-        22: "Marana",
-        23: "Siddha",
-        24: "Siddha",
-        25: "Amrita",
-        26: "Marana",
-    },
-    5: {  # Friday - Velli
-        0: "Marana",
-        1: "Siddha",
-        2: "Marana",
-        3: "Siddha",
-        4: "Amrita",
-        5: "Marana",
-        6: "Siddha",
-        7: "Amrita",
-        8: "Siddha",
-        9: "Marana",
-        10: "Siddha",
-        11: "Siddha",
-        12: "Amrita",
-        13: "Marana",
-        14: "Siddha",
-        15: "Marana",
-        16: "Siddha",
-        17: "Amrita",
-        18: "Marana",
-        19: "Siddha",
-        20: "Marana",
-        21: "Siddha",
-        22: "Amrita",
-        23: "Marana",
-        24: "Marana",
-        25: "Siddha",
-        26: "Amrita",
-    },
-    6: {  # Saturday - Sani
-        0: "Siddha",
-        1: "Marana",
-        2: "Siddha",
-        3: "Amrita",
-        4: "Siddha",
-        5: "Amrita",
-        6: "Marana",
-        7: "Siddha",
-        8: "Marana",
-        9: "Marana",
-        10: "Siddha",
-        11: "Amrita",
-        12: "Marana",
-        13: "Siddha",
-        14: "Marana",
-        15: "Amrita",
-        16: "Marana",
-        17: "Siddha",
-        18: "Siddha",
-        19: "Marana",
-        20: "Amrita",
-        21: "Marana",
-        22: "Siddha",
-        23: "Siddha",
-        24: "Amrita",
-        25: "Marana",
-        26: "Siddha",
-    },
+    weekday: {
+        nakshatra: _SPECIAL_YOGA_LETTERS[row[weekday]]
+        for nakshatra, row in enumerate(_SPECIAL_YOGA_ROWS)
+    }
+    for weekday in range(7)
 }
 
 # --- Muhurta / Vastu date-selection rules (Tamil traditional almanac convention) ---
@@ -750,7 +758,7 @@ VASTU_EXCLUDED_TAMIL_MONTHS = ["Aadi", "Margazhi"]
 
 # Activity-specific Muhurta rules. Each activity layers on top of the "general"
 # Panchanga Shuddhi checks (rikta tithi, Vishti karana, Chandrashtamam, inauspicious
-# Amirthathi Yoga, Marana special yoga).
+# Amirthathi Yoga, Marana or Prabalarishta special yoga).
 #
 # Griha Pravesam (housewarming) reuses MEL_NOKKU_NAKSHATRAS — nakshatras this repo
 # already classifies as "Mel Nokku Naal" (upward-looking, suitable for construction/
@@ -832,7 +840,7 @@ def evaluate_muhurta_day(panchang, activity):
     - Reject Rikta tithis (4th, 9th, 14th of either paksha)
     - Reject Vishti (Bhadra) karana
     - Reject inauspicious Amirthathi Yoga
-    - Reject Marana special yoga
+    - Reject Marana and Prabalarishta special yogas
 
     Activity-specific checks come from MUHURTA_ACTIVITY_RULES:
     - required_nakshatras: Moon's nakshatra must be in this list (if set)
@@ -875,8 +883,10 @@ def evaluate_muhurta_day(panchang, activity):
         reasons.append(f"Inauspicious Amirthathi Yoga ({amirthathi_yoga['name']})")
 
     special_yoga = panchang["special_yoga"]
-    if special_yoga["name"] == "Marana":
-        reasons.append("Marana special yoga — inauspicious for starting new ventures")
+    if special_yoga["name"] in ("Marana", "Prabalarishta"):
+        reasons.append(
+            f"{special_yoga['name']} special yoga — inauspicious for starting new ventures"
+        )
 
     nakshatra = panchang["nakshatra"]
     if (
@@ -1005,6 +1015,7 @@ def get_tithi(sun_long, moon_long):
     return {
         "number": tithi_num + 1,
         "name": tithi_name,
+        "tamil": tithi_script(tithi_num + 1),
         "paksha": paksha,
         "remaining": round((1 - tithi_remaining) * 100, 2),
     }
@@ -1012,74 +1023,10 @@ def get_tithi(sun_long, moon_long):
 
 def get_tithi_transitions(start_jd, end_jd, timezone, reference_date):
     """
-    Calculate all tithi transitions within a period (sunrise to next sunrise).
-    Returns list of tithis with their start and end times.
-
-    Args:
-        start_jd: Starting Julian Day (sunrise)
-        end_jd: Ending Julian Day (next sunrise)
-        timezone: Timezone offset
-        reference_date: Reference date string in YYYY-MM-DD format for comparison
+    All tithis between ``start_jd`` (sunrise) and ``end_jd`` (next sunrise), with their
+    start and end times. See get_element_transitions().
     """
-    tithis = []
-    current_jd = start_jd
-
-    # Get initial tithi (using sidereal longitudes)
-    sun_long, moon_long, _ = get_sun_moon_positions(current_jd)
-    current_tithi = get_tithi(sun_long, moon_long)
-    tithi_start_jd = start_jd
-
-    # Scan through the period in small increments to find transitions
-    increment = 1.0 / 1440.0  # 1 minute in days
-
-    while current_jd < end_jd:
-        current_jd += increment
-        sun_long, moon_long, _ = get_sun_moon_positions(current_jd)
-        new_tithi = get_tithi(sun_long, moon_long)
-
-        # Check if tithi changed
-        if new_tithi["number"] != current_tithi["number"]:
-            # Get end time with date
-            end_time, end_date = jd_to_datetime(current_jd, timezone, include_date=True)
-            start_time, start_date = jd_to_datetime(tithi_start_jd, timezone, include_date=True)
-
-            # Check if different from reference date
-            start_suffix = f" ({start_date})" if start_date != reference_date else ""
-            end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-            # Record the previous tithi
-            tithis.append(
-                {
-                    "number": current_tithi["number"],
-                    "name": current_tithi["name"],
-                    "paksha": current_tithi["paksha"],
-                    "start": start_time + start_suffix,
-                    "end": end_time + end_suffix,
-                }
-            )
-
-            # Start tracking new tithi
-            current_tithi = new_tithi
-            tithi_start_jd = current_jd
-
-    # Add the final tithi that extends to end of period
-    end_time, end_date = jd_to_datetime(end_jd, timezone, include_date=True)
-    start_time, start_date = jd_to_datetime(tithi_start_jd, timezone, include_date=True)
-
-    start_suffix = f" ({start_date})" if start_date != reference_date else ""
-    end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-    tithis.append(
-        {
-            "number": current_tithi["number"],
-            "name": current_tithi["name"],
-            "paksha": current_tithi["paksha"],
-            "start": start_time + start_suffix,
-            "end": end_time + end_suffix,
-        }
-    )
-
-    return tithis
+    return get_element_transitions(_element_tithi, start_jd, end_jd, timezone, reference_date)
 
 
 def get_nakshatra(moon_long):
@@ -1115,78 +1062,17 @@ def get_nakshatra(moon_long):
     return {
         "number": nak_num + 1,
         "name": NAKSHATRAS_TAMIL[nak_num],
+        "tamil": NAKSHATRAS_SCRIPT[nak_num],
         "remaining": round((1 - nak_remaining) * 100, 2),
     }
 
 
 def get_nakshatra_transitions(start_jd, end_jd, timezone, reference_date):
     """
-    Calculate all nakshatra transitions within a period (sunrise to next sunrise).
-    Returns list of nakshatras with their start and end times.
-
-    Args:
-        start_jd: Starting Julian Day (sunrise)
-        end_jd: Ending Julian Day (next sunrise)
-        timezone: Timezone offset
-        reference_date: Reference date string in YYYY-MM-DD format for comparison
+    All nakshatras between ``start_jd`` (sunrise) and ``end_jd`` (next sunrise), with their
+    start and end times. See get_element_transitions().
     """
-    nakshatras = []
-    current_jd = start_jd
-
-    # Get initial nakshatra (using sidereal longitude)
-    _, moon_long, _ = get_sun_moon_positions(current_jd)
-    current_nakshatra = get_nakshatra(moon_long)
-    nakshatra_start_jd = start_jd
-
-    # Scan through the period in small increments to find transitions
-    increment = 1.0 / 1440.0  # 1 minute in days
-
-    while current_jd < end_jd:
-        current_jd += increment
-        _, moon_long, _ = get_sun_moon_positions(current_jd)
-        new_nakshatra = get_nakshatra(moon_long)
-
-        # Check if nakshatra changed
-        if new_nakshatra["number"] != current_nakshatra["number"]:
-            # Get times with dates
-            end_time, end_date = jd_to_datetime(current_jd, timezone, include_date=True)
-            start_time, start_date = jd_to_datetime(nakshatra_start_jd, timezone, include_date=True)
-
-            # Check if different from reference date
-            start_suffix = f" ({start_date})" if start_date != reference_date else ""
-            end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-            # Record the previous nakshatra
-            nakshatras.append(
-                {
-                    "number": current_nakshatra["number"],
-                    "name": current_nakshatra["name"],
-                    "start": start_time + start_suffix,
-                    "end": end_time + end_suffix,
-                }
-            )
-
-            # Start tracking new nakshatra
-            current_nakshatra = new_nakshatra
-            nakshatra_start_jd = current_jd
-
-    # Add the final nakshatra that extends to end of period
-    end_time, end_date = jd_to_datetime(end_jd, timezone, include_date=True)
-    start_time, start_date = jd_to_datetime(nakshatra_start_jd, timezone, include_date=True)
-
-    start_suffix = f" ({start_date})" if start_date != reference_date else ""
-    end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-    nakshatras.append(
-        {
-            "number": current_nakshatra["number"],
-            "name": current_nakshatra["name"],
-            "start": start_time + start_suffix,
-            "end": end_time + end_suffix,
-        }
-    )
-
-    return nakshatras
+    return get_element_transitions(_element_nakshatra, start_jd, end_jd, timezone, reference_date)
 
 
 def get_yoga(sun_long, moon_long):
@@ -1227,78 +1113,17 @@ def get_yoga(sun_long, moon_long):
     return {
         "number": yoga_num + 1,
         "name": YOGAS[yoga_num],
+        "tamil": YOGAS_SCRIPT[yoga_num],
         "remaining": round((1 - yoga_remaining) * 100, 2),
     }
 
 
 def get_yoga_transitions(start_jd, end_jd, timezone, reference_date):
     """
-    Calculate all yoga transitions within a period (sunrise to next sunrise).
-    Returns list of yogas with their start and end times.
-
-    Args:
-        start_jd: Starting Julian Day (sunrise)
-        end_jd: Ending Julian Day (next sunrise)
-        timezone: Timezone offset
-        reference_date: Reference date string in YYYY-MM-DD format for comparison
+    All yogas between ``start_jd`` (sunrise) and ``end_jd`` (next sunrise), with their
+    start and end times. See get_element_transitions().
     """
-    yogas = []
-    current_jd = start_jd
-
-    # Get initial yoga (using sidereal longitudes)
-    sun_long, moon_long, _ = get_sun_moon_positions(current_jd)
-    current_yoga = get_yoga(sun_long, moon_long)
-    yoga_start_jd = start_jd
-
-    # Scan through the period in small increments to find transitions
-    increment = 1.0 / 1440.0  # 1 minute in days
-
-    while current_jd < end_jd:
-        current_jd += increment
-        sun_long, moon_long, _ = get_sun_moon_positions(current_jd)
-        new_yoga = get_yoga(sun_long, moon_long)
-
-        # Check if yoga changed
-        if new_yoga["number"] != current_yoga["number"]:
-            # Get times with dates
-            end_time, end_date = jd_to_datetime(current_jd, timezone, include_date=True)
-            start_time, start_date = jd_to_datetime(yoga_start_jd, timezone, include_date=True)
-
-            # Check if different from reference date
-            start_suffix = f" ({start_date})" if start_date != reference_date else ""
-            end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-            # Record the previous yoga
-            yogas.append(
-                {
-                    "number": current_yoga["number"],
-                    "name": current_yoga["name"],
-                    "start": start_time + start_suffix,
-                    "end": end_time + end_suffix,
-                }
-            )
-
-            # Start tracking new yoga
-            current_yoga = new_yoga
-            yoga_start_jd = current_jd
-
-    # Add the final yoga that extends to end of period
-    end_time, end_date = jd_to_datetime(end_jd, timezone, include_date=True)
-    start_time, start_date = jd_to_datetime(yoga_start_jd, timezone, include_date=True)
-
-    start_suffix = f" ({start_date})" if start_date != reference_date else ""
-    end_suffix = f" ({end_date})" if end_date != reference_date else ""
-
-    yogas.append(
-        {
-            "number": current_yoga["number"],
-            "name": current_yoga["name"],
-            "start": start_time + start_suffix,
-            "end": end_time + end_suffix,
-        }
-    )
-
-    return yogas
+    return get_element_transitions(_element_yoga, start_jd, end_jd, timezone, reference_date)
 
 
 def get_karana(sun_long, moon_long):
@@ -1312,14 +1137,15 @@ def get_karana(sun_long, moon_long):
     There are 11 karanas total:
     - 7 movable karanas (Bava, Balava, Kaulava, Taitila, Garaja, Vanija, Vishti)
       that repeat 8 times in sequence
-    - 4 fixed karanas (Shakuni, Chatushpada, Naga, Kimstughna) that occur once
-      at the end of the lunar month
+    - 4 fixed karanas that occur once: Shakuni, Chatushpada and Naga at the end of the
+      lunar month, Kimstughna at its start
 
     Calculation method:
     - Angular difference = (Moon longitude - Sun longitude) mod 360
     - Karana number = floor(difference / 6)
-    - Karanas 0-56: Cycling through 7 movable karanas
-    - Karanas 57-60: Fixed karanas
+    - Karana 1 (first half of Shukla Prathama): Kimstughna
+    - Karanas 2-57: Cycling through the 7 movable karanas, starting with Bava
+    - Karanas 58-60: Shakuni, Chatushpada, Naga
 
     Args:
         sun_long (float): Sun's tropical longitude in degrees (0-360)
@@ -1332,59 +1158,61 @@ def get_karana(sun_long, moon_long):
 
     Example:
         >>> get_karana(245.0, 280.0)
-        {'number': 6, 'name': 'Kaulava'}
+        {'number': 6, 'name': 'Garaja'}
     """
     # Calculate angular separation between Moon and Sun
     diff = (moon_long - sun_long) % 360
     karana_num = int(diff / 6)  # Each karana is 6 degrees (half of tithi)
 
-    # Fixed Karanas (last 4) occur at the end of Krishna Paksha
-    if karana_num >= 57:
-        karana_idx = 7 + (karana_num - 57)  # Indices 7-10 for fixed karanas
+    if karana_num == 0:
+        karana_idx = 10  # Kimstughna: first half of Shukla Prathama
+    elif karana_num >= 57:
+        karana_idx = 7 + (karana_num - 57)  # Shakuni, Chatushpada, Naga
     else:
-        karana_idx = karana_num % 7  # Cycle through 7 movable karanas
+        karana_idx = (karana_num - 1) % 7  # Bava to Vishti, repeating 8 times
 
-    return {"number": karana_num + 1, "name": KARANAS[min(karana_idx, 10)]}
+    return {
+        "number": karana_num + 1,
+        "name": KARANAS[karana_idx],
+        "tamil": KARANAS_SCRIPT[karana_idx],
+    }
 
 
-def get_sunrise_sunset(jd, lat, lon):
+class NoSunriseError(ValueError):
+    """The Sun does not rise or set at the location on that date (polar day or night)."""
+
+
+def get_sunrise_sunset(day, latitude, longitude, timezone):
     """
-    Calculate sunrise and sunset times for a given location and date.
+    Sunrise of ``day`` at the location, and the sunset that follows it.
 
-    This function is critical for Tamil panchang calculations because the Tamil
-    calendar day begins at sunrise, not midnight. All panchang elements are
-    calculated based on sunrise time.
-
-    Uses PySwisseph's rise_trans function which accounts for:
-    - Atmospheric refraction
-    - Observer's geographic location
-    - Earth's topography (altitude)
+    The Tamil day begins at sunrise, so every panchang element depends on this. Uses
+    PySwisseph's rise_trans (upper limb, with atmospheric refraction, at sea level).
 
     Args:
-        jd (float): Approximate Julian Day Number for the date
-        lat (float): Latitude of location in decimal degrees (-90 to +90)
-        lon (float): Longitude of location in decimal degrees (-180 to +180)
+        day (date): Gregorian date at the location
+        latitude (float): Latitude in decimal degrees (-90 to +90)
+        longitude (float): Longitude in decimal degrees (-180 to +180)
+        timezone (float): UTC offset in hours
 
     Returns:
-        tuple: (sunrise_jd, sunset_jd)
-            - sunrise_jd (float): Julian Day Number of sunrise
-            - sunset_jd (float): Julian Day Number of sunset
+        tuple: (sunrise_jd, sunset_jd) as Julian Days (UT)
 
-    Example:
-        >>> get_sunrise_sunset(2460643.0, 13.0827, 80.2707)
-        (2460642.7123, 2460643.0234)  # Example values for Trichy, India
+    Raises:
+        NoSunriseError: if the Sun does not rise or set there around that date
     """
-    geopos = (lon, lat, 0)  # longitude, latitude, altitude in meters
-
-    # Sunrise (rsmi=1 for rise) - search from previous day to find the sunrise
-    # near the given Julian Day
-    sunrise_jd = swe.rise_trans(jd - 1, swe.SUN, 1, geopos, 0, 0)[1][0]
-
-    # Sunset (rsmi=2 for set) - search from sunrise to get the NEXT sunset
-    # This ensures we get the sunset for the same day
-    sunset_jd = swe.rise_trans(sunrise_jd, swe.SUN, 2, geopos, 0, 0)[1][0]
-
-    return sunrise_jd, sunset_jd
+    geopos = (longitude, latitude, 0)
+    # Searching from local midnight finds that date's own sunrise at any longitude.
+    midnight_jd = julian_day(day.year, day.month, day.day) - timezone / 24
+    status, times = swe.rise_trans(midnight_jd, swe.SUN, 1, geopos, 0, 0)
+    if status == 0 and times[0] < midnight_jd + 1:
+        sunrise_jd = times[0]
+        status, times = swe.rise_trans(sunrise_jd, swe.SUN, 2, geopos, 0, 0)
+        if status == 0 and times[0] < sunrise_jd + 1:
+            return sunrise_jd, times[0]
+    raise NoSunriseError(
+        f"The Sun does not rise and set at this location on {day}, so there is no panchang day"
+    )
 
 
 def jd_to_datetime(jd, timezone, include_date=False):
@@ -1412,30 +1240,11 @@ def jd_to_datetime(jd, timezone, include_date=False):
         >>> jd_to_datetime(2460643.25, 5.5, include_date=True)
         ('11:30:00', '2025-11-28')
     """
-    # Convert Julian Day to calendar date and time (UTC)
-    result = swe.revjul(jd)
-    year, month, day, hour = result[0], result[1], result[2], result[3]
-
-    # Adjust for timezone offset
-    hour_adjusted = hour + timezone
-
-    # Handle day overflow (time crosses midnight due to timezone)
-    if hour_adjusted >= 24:
-        hour_adjusted -= 24
-        day += 1
-    elif hour_adjusted < 0:
-        hour_adjusted += 24
-        day -= 1
-
-    # Convert decimal hour to hours, minutes, seconds
-    hours = int(hour_adjusted)
-    minutes = int((hour_adjusted - hours) * 60)
-    seconds = int(((hour_adjusted - hours) * 60 - minutes) * 60)
-
-    time_str = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    local = jd_to_local_datetime(jd, timezone)
+    time_str = local.strftime("%H:%M:%S")
 
     if include_date:
-        return time_str, f"{year:04d}-{month:02d}-{day:02d}"
+        return time_str, local.strftime("%Y-%m-%d")
 
     return time_str
 
@@ -1608,48 +1417,48 @@ def get_gulikai_kalam(sunrise_jd, sunset_jd, weekday, timezone):
     }
 
 
-def get_dhurmuhurtham(sunrise_jd, sunset_jd, weekday, timezone):
+# Dhurmuhurtham muhurtas by weekday (Sunday=0): "day" counts 1/15ths of sunrise to sunset,
+# "night" counts 1/15ths of sunset to the next sunrise.
+DHURMUHURTHAM_POSITIONS = [
+    [("day", 14)],
+    [("day", 9), ("day", 12)],
+    [("day", 4), ("night", 7)],
+    [("day", 8)],
+    [("day", 6), ("day", 12)],
+    [("day", 4), ("day", 9)],
+    [("day", 1), ("day", 2)],
+]
+
+
+def get_dhurmuhurtham(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone):
     """
-    Calculate Dhurmuhurtham timing.
-    Dhurmuhurtham is an inauspicious period considered unsuitable for starting new ventures.
+    Calculate Dhurmuhurtham, the inauspicious muhurtas of the day.
 
-    Calculation method:
-    - Day is divided into 30 muhurtas (each muhurta = day_duration / 30)
-    - Position varies by weekday following traditional Tamil panchang
-    - Duration is typically 48 minutes (1.6 muhurtas or 1/30th of the day)
+    Day and night are each divided into 15 muhurtas of about 48 minutes, and the weekday
+    decides which are inauspicious (see DHURMUHURTHAM_POSITIONS). Most weekdays have two.
 
-    Weekday-based positions (1-based, counting from sunrise):
-    - Sunday: 14th muhurta
-    - Monday: 12th muhurta
-    - Tuesday: 11th muhurta
-    - Wednesday: 10th muhurta
-    - Thursday: 9th muhurta
-    - Friday: 6th muhurta
-    - Saturday: 8th muhurta
+    Returns:
+        dict: the first period's start, end, muhurta_number and duration_minutes, plus
+            "periods", the list of every period of the day in the same shape.
     """
-    day_duration = (sunset_jd - sunrise_jd) * 24  # in hours
-    muhurta_duration = day_duration / 30  # Each muhurta in hours
+    periods = []
+    for part, position in DHURMUHURTHAM_POSITIONS[weekday]:
+        part_start, part_end = (
+            (sunrise_jd, sunset_jd) if part == "day" else (sunset_jd, next_sunrise_jd)
+        )
+        muhurta = (part_end - part_start) / 15
+        start_jd = part_start + (position - 1) * muhurta
+        periods.append(
+            {
+                "start": jd_to_datetime(start_jd, timezone),
+                "end": jd_to_datetime(start_jd + muhurta, timezone),
+                "muhurta_number": position,
+                "part": part,
+                "duration_minutes": round(muhurta * 1440, 0),
+            }
+        )
 
-    # Dhurmuhurtham position based on weekday (0=Sunday)
-    # These are the starting muhurta positions (1-based)
-    dhur_positions = [14, 12, 11, 10, 9, 6, 8]  # Sun, Mon, Tue, Wed, Thu, Fri, Sat
-    position = dhur_positions[weekday]
-
-    # Calculate start and end times
-    # Position is 1-based, so subtract 1 to convert to 0-based for calculation
-    start_jd = sunrise_jd + ((position - 1) * muhurta_duration / 24)
-    end_jd = sunrise_jd + (position * muhurta_duration / 24)
-
-    # Check if end time is on next day (crosses midnight)
-    end_time = jd_to_datetime(end_jd, timezone)
-    is_next_day = end_jd >= (sunrise_jd + 1.0)
-
-    return {
-        "start": jd_to_datetime(start_jd, timezone),
-        "end": end_time + (" (next day)" if is_next_day else ""),
-        "muhurta_number": position,
-        "duration_minutes": round(muhurta_duration * 60, 0),
-    }
+    return {**periods[0], "periods": periods}
 
 
 def get_sidereal_longitude(tropical_long):
@@ -1770,91 +1579,58 @@ def get_gowri_panchangam(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezo
     return {"day": day_gowri, "night": night_gowri}
 
 
-def parse_time_to_minutes(time_str):
+def _period_minutes(period, day_start):
     """
-    Convert time string (HH:MM:SS) to minutes from midnight.
-    Handles times with "(next day)" suffix.
+    (start, end) of a period in minutes on a clock that keeps counting past midnight.
 
-    Args:
-        time_str: Time string in format "HH:MM:SS" or "HH:MM:SS (next day)"
-
-    Returns:
-        Tuple of (minutes_from_midnight, is_next_day)
+    ``day_start`` is the sunrise the Tamil day began at ("HH:MM:SS"): earlier clock times
+    belong to the following morning.
     """
-    is_next_day = "(next day)" in time_str
-    time_clean = time_str.replace(" (next day)", "").strip()
-
-    try:
-        parts = time_clean.split(":")
-        hours = int(parts[0])
-        minutes = int(parts[1])
-        total_minutes = hours * 60 + minutes
-
-        # If next day, add 24 hours worth of minutes
-        if is_next_day:
-            total_minutes += 24 * 60
-
-        return total_minutes, is_next_day
-    except (ValueError, IndexError):
-        return 0, False
+    sunrise = _slot_time_to_seconds(day_start)
+    start = _slot_time_to_seconds(period["start"])
+    if start < sunrise:
+        start += 86400
+    end = _slot_time_to_seconds(period["end"])
+    while end < start:
+        end += 86400
+    return start / 60, end / 60
 
 
 def times_overlap(start1, end1, start2, end2):
     """
-    Check if two time periods overlap.
-    Times are in minutes from midnight.
+    Check if two time periods, in minutes on the same clock, overlap.
 
-    Args:
-        start1, end1: First time period (minutes from midnight)
-        start2, end2: Second time period (minutes from midnight)
-
-    Returns:
-        True if periods overlap, False otherwise
+    Periods that only touch (one ends as the other starts, to the second) do not overlap.
     """
-    # Check if ranges overlap
-    # Two ranges overlap if: start1 < end2 AND start2 < end1
-    return start1 < end2 and start2 < end1
+    tolerance = 1 / 60
+    return start1 + tolerance < end2 and start2 + tolerance < end1
 
 
-def filter_auspicious_times(auspicious_periods, inauspicious_timings):
+def filter_auspicious_times(auspicious_periods, inauspicious_timings, day_start):
     """
     Filter out auspicious times that overlap with any inauspicious period.
 
     Args:
         auspicious_periods: List of auspicious time periods with 'start' and 'end' keys
         inauspicious_timings: Dict containing rahu_kalam, yamagandam, gulikai_kalam, dhurmuhurtham
+        day_start: Sunrise the Tamil day began at ("HH:MM:SS")
 
     Returns:
         Filtered list of auspicious periods that don't overlap with inauspicious times
     """
-    # Collect all inauspicious periods
-    inauspicious_periods = []
-
-    for key in ["rahu_kalam", "yamagandam", "gulikai_kalam", "dhurmuhurtham"]:
-        if key in inauspicious_timings:
-            period = inauspicious_timings[key]
-            start_minutes, _ = parse_time_to_minutes(period["start"])
-            end_minutes, _ = parse_time_to_minutes(period["end"])
-            inauspicious_periods.append((start_minutes, end_minutes))
-
-    # Filter auspicious periods
-    filtered = []
-    for period in auspicious_periods:
-        start_minutes, _ = parse_time_to_minutes(period["start"])
-        end_minutes, _ = parse_time_to_minutes(period["end"])
-
-        # Check if this period overlaps with any inauspicious period
-        has_overlap = False
-        for inaus_start, inaus_end in inauspicious_periods:
-            if times_overlap(start_minutes, end_minutes, inaus_start, inaus_end):
-                has_overlap = True
-                break
-
-        # Only include if no overlap found
-        if not has_overlap:
-            filtered.append(period)
-
-    return filtered
+    inauspicious_periods = [
+        _period_minutes(period, day_start)
+        for key in ("rahu_kalam", "yamagandam", "gulikai_kalam", "dhurmuhurtham")
+        if key in inauspicious_timings
+        for period in inauspicious_timings[key].get("periods", [inauspicious_timings[key]])
+    ]
+    return [
+        period
+        for period in auspicious_periods
+        if not any(
+            times_overlap(*_period_minutes(period, day_start), *bad) for bad in inauspicious_periods
+        )
+    ]
 
 
 def get_nalla_neram(gowri_panchangam, inauspicious_timings=None):
@@ -1880,8 +1656,11 @@ def get_nalla_neram(gowri_panchangam, inauspicious_timings=None):
 
     # Filter out times that overlap with inauspicious periods
     if inauspicious_timings:
-        day_nalla_neram = filter_auspicious_times(day_nalla_neram, inauspicious_timings)
-        night_nalla_neram = filter_auspicious_times(night_nalla_neram, inauspicious_timings)
+        day_start = gowri_panchangam["day"][0]["start"]
+        day_nalla_neram = filter_auspicious_times(day_nalla_neram, inauspicious_timings, day_start)
+        night_nalla_neram = filter_auspicious_times(
+            night_nalla_neram, inauspicious_timings, day_start
+        )
 
     return {"day": day_nalla_neram, "night": night_nalla_neram}
 
@@ -1955,8 +1734,9 @@ def get_hora(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone, inauspic
 
     # Filter out horas that overlap with inauspicious times
     if inauspicious_timings:
-        day_horas = filter_auspicious_times(day_horas, inauspicious_timings)
-        night_horas = filter_auspicious_times(night_horas, inauspicious_timings)
+        day_start = jd_to_datetime(sunrise_jd, timezone)
+        day_horas = filter_auspicious_times(day_horas, inauspicious_timings, day_start)
+        night_horas = filter_auspicious_times(night_horas, inauspicious_timings, day_start)
 
     return {"day": day_horas, "night": night_horas}
 
@@ -2051,63 +1831,36 @@ def get_location_name(latitude, longitude):
 
 def get_amirthathi_yoga(weekday, nakshatra_number):
     """
-    Calculate Amirthathi Yoga based on weekday and nakshatra combination.
-    This is a system of 27 yogas that cycle based on the weekday and nakshatra.
+    Anandadi yoga: one of 28 yogas from the weekday and the Moon's nakshatra.
 
-    Formula: (weekday + nakshatra - 1) % 27
+    Counted over 28 nakshatras (Abhijit sits between Uthiradam and Thiruvonam). Ananda, the
+    first, falls on Aswini on Sunday and moves on 4 nakshatras with each weekday.
 
     Args:
         weekday: Weekday (0=Sunday, 1=Monday, ..., 6=Saturday)
         nakshatra_number: Nakshatra number (1-27)
 
     Returns:
-        Dictionary with yoga name and characteristics
+        Dictionary with yoga number, name and type (Auspicious, Inauspicious or Neutral)
     """
-    # Calculate Amirthathi Yoga index
-    yoga_index = (weekday + nakshatra_number - 1) % 27
+    position = nakshatra_number - 1 if nakshatra_number <= 21 else nakshatra_number
+    yoga_index = (position - 4 * weekday) % 28
     yoga_name = AMIRTHATHI_YOGAS[yoga_index]
 
-    # Classify as auspicious or inauspicious
-    auspicious_yogas = [
-        "Amirtha",
-        "Siddha",
-        "Uttama",
-        "Sobhana",
-        "Dhana",
-        "Vradhi",
-        "Sowmya",
-        "Siddhi",
-        "Siva",
-        "Sadhya",
-        "Brahma",
-        "Indra",
-    ]
-    inauspicious_yogas = [
-        "Marana",
-        "Arishta",
-        "Atiganda",
-        "Kalana",
-        "Mudgara",
-        "Kala",
-        "Vyatipata",
-        "Parigha",
-        "Vaidhriti",
-    ]
-
-    if yoga_name in auspicious_yogas:
-        yoga_type = "Auspicious"
-    elif yoga_name in inauspicious_yogas:
+    if yoga_name in AMIRTHATHI_INAUSPICIOUS:
         yoga_type = "Inauspicious"
-    else:
+    elif yoga_name in AMIRTHATHI_NEUTRAL:
         yoga_type = "Neutral"
+    else:
+        yoga_type = "Auspicious"
 
     return {"number": yoga_index + 1, "name": yoga_name, "type": yoga_type}
 
 
 def get_special_yoga(weekday, nakshatra_number):
     """
-    Calculate special yoga (Amrita, Siddha, Marana) based on weekday and nakshatra combination.
-    These are different from the standard 27 yogas and are based on fixed weekday-nakshatra combinations.
+    Calculate special yoga (Amrita, Siddha, Marana, Prabalarishta) from weekday and nakshatra.
+    This is what Tamil calendars call Amirthathi yogam. It is separate from the 27 naama yogas.
 
     Args:
         weekday: Weekday (0=Sunday, 1=Monday, ..., 6=Saturday)
@@ -2123,7 +1876,12 @@ def get_special_yoga(weekday, nakshatra_number):
     yoga_type = SPECIAL_YOGAS[weekday].get(nak_index, "Unknown")
 
     # Tamil names for special yogas
-    tamil_names = {"Amrita": "அமிர்தம்", "Siddha": "சித்தம்", "Marana": "மரணம்"}
+    tamil_names = {
+        "Amrita": "அமிர்தம்",
+        "Siddha": "சித்தம்",
+        "Marana": "மரணம்",
+        "Prabalarishta": "பிரபலாரிஷ்டம்",
+    }
 
     # Yoga characteristics
     characteristics = {
@@ -2140,6 +1898,11 @@ def get_special_yoga(weekday, nakshatra_number):
         "Marana": {
             "type": "Inauspicious",
             "description": "Death-like yoga, avoid starting new ventures, marriages, important decisions",
+            "color": "red",
+        },
+        "Prabalarishta": {
+            "type": "Highly Inauspicious",
+            "description": "Strongly harmful yoga, considered worse than Marana; avoid all auspicious activities",
             "color": "red",
         },
     }
@@ -2192,21 +1955,6 @@ def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_nam
         "Meena",
     ]
 
-    rasi_tamil_names = [
-        "மேஷம்",
-        "ரிஷபம்",
-        "மிதுனம்",
-        "கடகம்",
-        "சிம்மம்",
-        "கன்னி",
-        "துலாம்",
-        "விருச்சிகம்",
-        "தனுசு",
-        "மகரம்",
-        "கும்பம்",
-        "மீனம்",
-    ]
-
     # Birth rasi from which the Moon's rasi is the 8th
     chandrashtamam_rasi_index = (moon_rasi_index - 7) % 12
 
@@ -2217,23 +1965,24 @@ def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_nam
         "current_moon": {
             "rasi": {
                 "name": rasi_names[moon_rasi_index],
-                "tamil": rasi_tamil_names[moon_rasi_index],
+                "tamil": RASIS_SCRIPT[moon_rasi_index],
                 "number": moon_rasi_index + 1,
             },
             "nakshatra": {
                 "name": moon_nakshatra_name,
-                "tamil": NAKSHATRAS_TAMIL[moon_nakshatra_index],
+                "tamil": NAKSHATRAS_SCRIPT[moon_nakshatra_index],
                 "number": moon_nakshatra_index + 1,
             },
         },
         "chandrashtamam": {
             "rasi": {
                 "name": rasi_names[chandrashtamam_rasi_index],
-                "tamil": rasi_tamil_names[chandrashtamam_rasi_index],
+                "tamil": RASIS_SCRIPT[chandrashtamam_rasi_index],
                 "number": chandrashtamam_rasi_index + 1,
             },
             "nakshatra": {
                 "name": NAKSHATRAS_TAMIL[chandrashtamam_nakshatra_index],
+                "tamil": NAKSHATRAS_SCRIPT[chandrashtamam_nakshatra_index],
                 "number": chandrashtamam_nakshatra_index + 1,
             },
         },
@@ -2297,7 +2046,7 @@ def _element_karana(jd):
 def _element_moon_rasi(jd):
     _, moon_long, _ = get_sun_moon_positions(jd)
     index = int(moon_long / 30)
-    return {"number": index + 1, "name": RASI_NAMES[index]}
+    return {"number": index + 1, "name": RASI_NAMES[index], "tamil": RASIS_SCRIPT[index]}
 
 
 TIME_AWARE_ELEMENTS = {
@@ -2467,12 +2216,8 @@ def _tamil_day_tables(day, latitude, longitude, timezone):
     Slot tables (Gowri, Hora, Rahu Kalam etc.) for the Tamil day starting at sunrise of
     ``day`` (a date), computed the same way as compute_panchang().
     """
-    jd = julian_day(day.year, day.month, day.day, 6, 0, 0)
-    sunrise_jd, sunset_jd = get_sunrise_sunset(jd, latitude, longitude)
-    following = day + timedelta(days=1)
-    next_sunrise_jd, _ = get_sunrise_sunset(
-        julian_day(following.year, following.month, following.day, 6, 0, 0), latitude, longitude
-    )
+    sunrise_jd, sunset_jd = get_sunrise_sunset(day, latitude, longitude, timezone)
+    next_sunrise_jd, _ = get_sunrise_sunset(day + timedelta(days=1), latitude, longitude, timezone)
     weekday = (day.weekday() + 1) % 7  # Sunday=0
     gowri = get_gowri_panchangam(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone)
     hora = get_hora(sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone)
@@ -2480,7 +2225,9 @@ def _tamil_day_tables(day, latitude, longitude, timezone):
         "rahu_kalam": get_rahu_kalam(sunrise_jd, sunset_jd, weekday, timezone),
         "yamagandam": get_yamagandam(sunrise_jd, sunset_jd, weekday, timezone),
         "gulikai_kalam": get_gulikai_kalam(sunrise_jd, sunset_jd, weekday, timezone),
-        "dhurmuhurtham": get_dhurmuhurtham(sunrise_jd, sunset_jd, weekday, timezone),
+        "dhurmuhurtham": get_dhurmuhurtham(
+            sunrise_jd, sunset_jd, next_sunrise_jd, weekday, timezone
+        ),
     }
     return weekday, gowri, hora, inauspicious
 
@@ -2529,9 +2276,294 @@ def get_current_panchang(request, sunrise_jd):
     current["active_inauspicious"] = [
         name
         for name, period in inauspicious.items()
-        if _slot_at([period], as_of, midnight) is not None
+        if any(_slot_at([p], as_of, midnight) for p in period.get("periods", [period]))
     ]
     return current
+
+
+# --- Festivals and vrathams -----------------------------------------------------------
+#
+# A vratham belongs to the day on which its tithi (or star) is in force at a particular
+# moment: Pradosham is trayodasi at sunset, Shivaratri is krishna chaturdasi at midnight,
+# and so on. When the tithi covers that moment on two days, the table says which one counts;
+# when it covers neither, it is the day the short tithi begins in, except that for a midday
+# rule it is the day the tithi is in force at sunrise.
+
+_SYNODIC_DEGREES_PER_DAY = 12.190749
+
+
+def _festival_anchors(day, latitude, longitude, timezone):
+    """The moments (JD) of a Tamil day at which festival rules look at the sky."""
+    sunrise, sunset = get_sunrise_sunset(day, latitude, longitude, timezone)
+    next_sunrise, _ = get_sunrise_sunset(day + timedelta(days=1), latitude, longitude, timezone)
+    daylight = sunset - sunrise
+    return {
+        "dawn": sunrise - 72 / 1440,  # about when the Deepavali oil bath begins
+        "sunrise": sunrise,
+        "midday": sunrise + daylight / 2,
+        "afternoon": sunrise + daylight * 0.7,
+        "sunset": sunset,
+        "midnight": (sunset + next_sunrise) / 2,
+    }
+
+
+def _new_moon_near(jd):
+    """JD of the new moon nearest to ``jd``."""
+    for _ in range(8):
+        sun_long, moon_long, _ = get_sun_moon_positions(jd)
+        ahead = (moon_long - sun_long + 180) % 360 - 180  # degrees past the new moon
+        jd -= ahead / _SYNODIC_DEGREES_PER_DAY
+        if abs(ahead) < 1e-4:
+            break
+    return jd
+
+
+def get_lunar_month(jd):
+    """
+    Lunar month (amanta, new moon to new moon) at ``jd``.
+
+    Returns:
+        tuple: (index, is_adhika) - 0 = Chaitra ... 11 = Phalguna. A month in which the Sun
+            enters no new rasi is adhika (extra), and festivals are not held in it.
+    """
+    sun_long, moon_long, _ = get_sun_moon_positions(jd)
+    age = ((moon_long - sun_long) % 360) / _SYNODIC_DEGREES_PER_DAY
+    start = _new_moon_near(jd - age)
+    start_rasi = int(get_sun_moon_positions(start)[0] / 30)
+    end_rasi = int(get_sun_moon_positions(_new_moon_near(start + 29.53))[0] / 30)
+    return (start_rasi + 1) % 12, start_rasi == end_rasi
+
+
+def _observed_on(values, target, count, moment, prefer):
+    """
+    Whether today is the day for ``target``, given an element's number (1..count) at
+    ``moment`` yesterday, today and tomorrow.
+    """
+    yesterday, today, tomorrow = values
+    if today == target:
+        return yesterday != target if prefer == "first" else tomorrow != target
+    # Otherwise it counts only if it fell between this moment on two days running.
+    before, after = (yesterday, today) if moment == "midday" else (today, tomorrow)
+    return before == (target - 2) % count + 1 and after == target % count + 1
+
+
+# id, English name, Tamil name, element, numbers, moment of the day, which day if two match
+_MONTHLY_VRATHAMS = [
+    ("pradosham", "Pradosham", "பிரதோஷம்", "tithi", (13, 28), "sunset", "first"),
+    ("amavasai", "Amavasai", "அமாவாசை", "tithi", (30,), "afternoon", "first"),
+    ("pournami", "Pournami", "பௌர்ணமி", "tithi", (15,), "afternoon", "first"),
+    (
+        "sankatahara_chaturthi",
+        "Sankatahara Chaturthi",
+        "சங்கடஹர சதுர்த்தி",
+        "tithi",
+        (19,),
+        "sunset",
+        "first",
+    ),
+    ("chaturthi", "Chaturthi Vratham", "சதுர்த்தி விரதம்", "tithi", (4,), "midday", "first"),
+    ("shashti", "Shashti Vratham", "சஷ்டி விரதம்", "tithi", (6,), "midday", "first"),
+    ("shivaratri", "Masa Shivaratri", "மாத சிவராத்திரி", "tithi", (29,), "midnight", "first"),
+    ("krithigai", "Krithigai", "கிருத்திகை", "nakshatra", (3,), "sunset", "first"),
+]
+
+# Fixed days of the Tamil solar calendar: (month, day) -> id, English name, Tamil name
+_SOLAR_FESTIVALS = {
+    ("Chithirai", 1): ("tamil_new_year", "Tamil New Year", "தமிழ்ப் புத்தாண்டு"),
+    ("Aadi", 18): ("aadi_perukku", "Aadi Perukku", "ஆடிப்பெருக்கு"),
+    ("Thai", 1): ("pongal", "Pongal", "தைப்பொங்கல்"),
+    ("Thai", 2): ("mattu_pongal", "Mattu Pongal", "மாட்டுப் பொங்கல்"),
+    ("Thai", 3): ("kaanum_pongal", "Kaanum Pongal", "காணும் பொங்கல்"),
+}
+
+# A monthly vratham that has its own name in one Tamil (solar) month. If it comes twice in
+# that month, the later one is the festival.
+_NAMED_IN_SOLAR_MONTH = {
+    ("amavasai", "Aadi"): ("aadi_amavasai", "Aadi Amavasai", "ஆடி அமாவாசை"),
+    ("amavasai", "Thai"): ("thai_amavasai", "Thai Amavasai", "தை அமாவாசை"),
+    ("pournami", "Chithirai"): ("chitra_pournami", "Chitra Pournami", "சித்ரா பௌர்ணமி"),
+    ("krithigai", "Aadi"): ("aadi_krithigai", "Aadi Krithigai", "ஆடிக் கிருத்திகை"),
+    ("krithigai", "Thai"): ("thai_krithigai", "Thai Krithigai", "தைக் கிருத்திகை"),
+}
+
+# Star festivals: id, English name, Tamil name, Tamil month, nakshatra, moment,
+# which day if two match. If the star comes twice in the month, the later one counts.
+_STAR_FESTIVALS = [
+    ("thai_poosam", "Thai Poosam", "தைப்பூசம்", "Thai", 8, "midday", "last"),
+    ("masi_magam", "Masi Magam", "மாசி மகம்", "Maasi", 10, "midday", "last"),
+    ("panguni_uthiram", "Panguni Uthiram", "பங்குனி உத்திரம்", "Panguni", 12, "midday", "last"),
+    ("vaikasi_visakam", "Vaikasi Visakam", "வைகாசி விசாகம்", "Vaikasi", 16, "midday", "last"),
+    ("aadi_pooram", "Aadi Pooram", "ஆடிப்பூரம்", "Aadi", 11, "midday", "last"),
+    (
+        "karthigai_deepam",
+        "Karthigai Deepam",
+        "கார்த்திகை தீபம்",
+        "Karthigai",
+        3,
+        "sunset",
+        "first",
+    ),
+    ("arudra_darshan", "Arudra Darshan", "ஆருத்ரா தரிசனம்", "Margazhi", 6, "sunrise", "first"),
+]
+
+# Festivals on a tithi of a lunar month: id, English name, Tamil name, lunar month
+# (0 = Chaitra), tithi, moment, preference.
+_LUNAR_FESTIVALS = [
+    ("rama_navami", "Rama Navami", "ராம நவமி", 0, 9, "midday", "first"),
+    ("krishna_jayanthi", "Krishna Jayanthi", "கிருஷ்ண ஜெயந்தி", 4, 23, "sunrise", "first"),
+    ("vinayagar_chaturthi", "Vinayagar Chaturthi", "விநாயகர் சதுர்த்தி", 5, 4, "midday", "first"),
+    ("mahalaya_amavasai", "Mahalaya Amavasai", "மகாளய அமாவாசை", 5, 30, "afternoon", "first"),
+    ("ayudha_pooja", "Ayudha Pooja", "ஆயுத பூஜை", 6, 9, "afternoon", "first"),
+    ("vijayadasami", "Vijayadasami", "விஜயதசமி", 6, 10, "afternoon", "first"),
+    ("deepavali", "Deepavali", "தீபாவளி", 6, 29, "dawn", "first"),
+    ("skanda_shashti", "Skanda Shashti", "கந்த சஷ்டி", 7, 6, "midday", "first"),
+    ("maha_shivaratri", "Maha Shivaratri", "மகா சிவராத்திரி", 10, 29, "midnight", "first"),
+]
+
+
+def _is_ekadasi_day(today, tomorrow, day_after):
+    """
+    Whether today is the Ekadasi fast, from the tithis at sunrise today and on the next two
+    days.
+
+    It is the day with ekadasi at sunrise, the second one if there are two. But if dwadasi
+    then misses the next sunrise, the fast moves a day earlier so that it can be broken in
+    dwadasi. This is the general (Smartha) day; Vaishnavas sometimes fast a day later.
+    """
+    today, tomorrow, day_after = ((t - 1) % 15 + 1 for t in (today, tomorrow, day_after))
+    if today not in (10, 11):
+        return False
+    return tomorrow == 12 or (tomorrow == 11 and day_after == 13)
+
+
+class _FestivalSky:
+    """Looks up festival rules for any day at one location, working each day out once."""
+
+    def __init__(self, latitude, longitude, timezone):
+        self.location = (latitude, longitude, timezone)
+        self._days = {}
+        self._tamil_dates = {}
+
+    def tamil_date(self, day):
+        if day not in self._tamil_dates:
+            self._tamil_dates[day] = get_tamil_date(day, *self.location)
+        return self._tamil_dates[day]
+
+    def _day(self, day):
+        if day not in self._days:
+            anchors = _festival_anchors(day, *self.location)
+            numbers = {}
+            for moment, jd in anchors.items():
+                sun_long, moon_long, _ = get_sun_moon_positions(jd)
+                numbers["tithi", moment] = get_tithi(sun_long, moon_long)["number"]
+                numbers["nakshatra", moment] = get_nakshatra(moon_long)["number"]
+            self._days[day] = anchors, numbers
+        return self._days[day]
+
+    def lunar_month(self, day):
+        return get_lunar_month(self._day(day)[0]["midday"])
+
+    def observed(self, day, element, target, moment, prefer):
+        """Whether ``day`` is the day for tithi or nakshatra ``target`` by a given rule."""
+        around = (day + timedelta(days=offset) for offset in (-1, 0, 1))
+        values = [self._day(d)[1][element, moment] for d in around]
+        return _observed_on(values, target, 30 if element == "tithi" else 27, moment, prefer)
+
+    def ekadasi(self, day):
+        """The tithi (11 or 26) if ``day`` is the Ekadasi fast, otherwise None."""
+        ahead = (day + timedelta(days=offset) for offset in range(3))
+        tithis = [self._day(d)[1]["tithi", "sunrise"] for d in ahead]
+        if not _is_ekadasi_day(*tithis):
+            return None
+        return 11 if tithis[0] <= 15 else 26
+
+    def last_in_tamil_month(self, day, is_the_day):
+        """
+        Whether ``day`` is the last one in its Tamil month for which ``is_the_day`` holds. A
+        tithi or star comes back after 26 to 31 days, so a month can have it twice.
+        """
+        month = self.tamil_date(day)[0]
+        for ahead in range(26, 32):
+            later = day + timedelta(days=ahead)
+            if self.tamil_date(later)[0] != month:
+                return True
+            if is_the_day(later):
+                return False
+        return True
+
+
+def _festivals_of_day(sky, day):
+    """Festivals, then vrathams, of one day. See get_festivals()."""
+    month, month_day = sky.tamil_date(day)
+    festivals, vrathams = [], []
+
+    def named(kind, details):
+        festival_id, name, tamil = details
+        return {"id": festival_id, "name": name, "tamil": tamil, "type": kind}
+
+    if (month, month_day) in _SOLAR_FESTIVALS:
+        festivals.append(_SOLAR_FESTIVALS[month, month_day])
+    if month == "Margazhi" and sky.tamil_date(day + timedelta(days=1))[1] == 1:
+        festivals.append(("bhogi", "Bhogi", "போகி"))
+
+    for *details, star_month, star, moment, prefer in _STAR_FESTIVALS:
+
+        def is_the_star(d, rule=("nakshatra", star, moment, prefer)):
+            return sky.observed(d, *rule)
+
+        if month == star_month and is_the_star(day) and sky.last_in_tamil_month(day, is_the_star):
+            festivals.append(details)
+
+    for *details, lunar_month, tithi, moment, prefer in _LUNAR_FESTIVALS:
+        if sky.observed(day, "tithi", tithi, moment, prefer):
+            if sky.lunar_month(day) == (lunar_month, False):
+                festivals.append(details)
+
+    if day.weekday() == 4:  # the Friday on or before the full moon of Shravana
+        for ahead in range(7):
+            later = day + timedelta(days=ahead)
+            if sky.observed(later, "tithi", 15, "sunrise", "first"):
+                if sky.lunar_month(day) == (4, False):
+                    name = "Varalakshmi Vratham"
+                    festivals.append(("varalakshmi_vratham", name, "வரலட்சுமி விரதம்"))
+
+    ekadasi = sky.ekadasi(day)
+    if ekadasi:
+        vrathams.append(("ekadasi", "Ekadasi", "ஏகாதசி"))
+        if month == "Margazhi" and ekadasi == 11:
+            if sky.last_in_tamil_month(day, lambda d: sky.ekadasi(d) == 11):
+                festivals.append(("vaikunta_ekadasi", "Vaikunta Ekadasi", "வைகுண்ட ஏகாதசி"))
+
+    for *details, element, targets, moment, prefer in _MONTHLY_VRATHAMS:
+
+        def is_the_vratham(d, element=element, targets=targets, rule=(moment, prefer)):
+            return any(sky.observed(d, element, target, *rule) for target in targets)
+
+        if is_the_vratham(day):
+            vrathams.append(details)
+            special = _NAMED_IN_SOLAR_MONTH.get((details[0], month))
+            if special and sky.last_in_tamil_month(day, is_the_vratham):
+                festivals.append(special)
+
+    return [named("festival", x) for x in festivals] + [named("vratham", x) for x in vrathams]
+
+
+def get_festivals(first_day, last_day, latitude, longitude, timezone):
+    """
+    Tamil festivals and vrathams for a range of dates at a location.
+
+    Args:
+        first_day, last_day (date): the range, both included
+        latitude, longitude, timezone (float): the location
+
+    Returns:
+        dict: date -> list of {"id", "name", "tamil", "type"}, where type is "festival" or
+            "vratham". Every date in the range is present, with an empty list if it has none.
+    """
+    sky = _FestivalSky(latitude, longitude, timezone)
+    count = (last_day - first_day).days + 1
+    days = [first_day + timedelta(days=offset) for offset in range(count)]
+    return {day: _festivals_of_day(sky, day) for day in days}
 
 
 @app.get("/")
@@ -2539,9 +2571,12 @@ def read_root():
     return {
         "message": "Tamil Panchang API",
         "version": "1.0.0",
+        "license": "AGPL-3.0-or-later",
+        "source": SOURCE_URL,
         "endpoints": {
             "panchang": "/api/panchang",
             "today": "/api/today",
+            "month": "/api/month",
             "muhurta": "/api/muhurta",
             "health": "/health",
         },
@@ -2551,6 +2586,47 @@ def read_root():
 @app.get("/health")
 def health_check():
     return {"status": "healthy"}
+
+
+# Panchang values for a fixed moment never change, so a GET answer can be kept by the CDN
+# and by clients. A new deployment empties the CDN; clients keep an answer for an hour at
+# most, so a corrected value reaches them soon.
+CACHE_FIXED_SECONDS = 86400
+CACHE_CLIENT_MAX_SECONDS = 3600
+CACHE_NOW_SECONDS = 60
+
+
+def _set_cache(response, seconds):
+    client_seconds = min(seconds, CACHE_CLIENT_MAX_SECONDS)
+    response.headers["Cache-Control"] = f"public, max-age={client_seconds}, s-maxage={seconds}"
+
+
+def _panchang_cache_seconds(request, now=None):
+    """
+    How long the answer to a GET /api/panchang stays right.
+
+    Only the ``current`` block depends on when the question is asked: it follows the clock
+    while the date is today at the location, unless a time was given.
+    """
+    if request.time:
+        return CACHE_FIXED_SECONDS
+    tz = dt_timezone(timedelta(hours=request.timezone))
+    now = now or datetime.now(tz)
+    starts = datetime.strptime(request.date, "%Y-%m-%d").replace(tzinfo=tz)
+    if now >= starts + timedelta(days=1):
+        return CACHE_FIXED_SECONDS
+    if now >= starts:
+        return CACHE_NOW_SECONDS
+    return min(CACHE_FIXED_SECONDS, max(1, int((starts - now).total_seconds())))
+
+
+@app.get("/api/panchang")
+@limiter.limit("30/minute;600/hour")
+def panchang_link(request: Request, response: Response, query: Annotated[PanchangRequest, Query()]):
+    """The same answer as POST /api/panchang, as a plain link that can be cached."""
+    result = compute_panchang(query)
+    _set_cache(response, _panchang_cache_seconds(query))
+    return result
 
 
 @app.post("/api/panchang")
@@ -2566,21 +2642,19 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
 
     The classic fields (tithi, nakshatra, ...) are evaluated at sunrise, the traditional
     value for the day. ``current`` holds every element as it stands at the requested time
-    (or now); callers that only need the day's values (muhurta scan) can skip it.
+    (or now); callers that only need the day's values (muhurta scan) can skip it and the
+    day's festivals.
     """
     try:
         # Parse date
         dt = datetime.strptime(request.date, "%Y-%m-%d")
 
-        # Calculate Julian Day
-        jd = julian_day(dt.year, dt.month, dt.day, 6, 0, 0)  # 6 AM local time
-
         # Get sunrise and sunset
-        sunrise_jd, sunset_jd = get_sunrise_sunset(jd, request.latitude, request.longitude)
+        location = (request.latitude, request.longitude, request.timezone)
+        sunrise_jd, sunset_jd = get_sunrise_sunset(dt.date(), *location)
 
         # Get next day's sunrise for night Gowri calculations
-        next_day_jd = julian_day(dt.year, dt.month, dt.day + 1, 6, 0, 0)
-        next_sunrise_jd, _ = get_sunrise_sunset(next_day_jd, request.latitude, request.longitude)
+        next_sunrise_jd, _ = get_sunrise_sunset(dt.date() + timedelta(days=1), *location)
 
         # Use sunrise JD for calculations (Tamil day starts at sunrise)
         # Get sidereal positions for accurate Tamil panchang
@@ -2601,7 +2675,7 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
         yamagandam = get_yamagandam(sunrise_jd, sunset_jd, weekday_sunday_start, request.timezone)
         gulikai = get_gulikai_kalam(sunrise_jd, sunset_jd, weekday_sunday_start, request.timezone)
         dhurmuhurtham = get_dhurmuhurtham(
-            sunrise_jd, sunset_jd, weekday_sunday_start, request.timezone
+            sunrise_jd, sunset_jd, next_sunrise_jd, weekday_sunday_start, request.timezone
         )
 
         # Calculate inauspicious timings first
@@ -2683,6 +2757,9 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
 
         # Time-aware block: every element as it stands at the requested moment (or now).
         current = get_current_panchang(request, sunrise_jd) if include_current else None
+        festivals = (
+            get_festivals(dt.date(), dt.date(), *location)[dt.date()] if include_current else None
+        )
 
         return {
             "date": request.date,
@@ -2693,12 +2770,14 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
                 "timezone": request.timezone,
             },
             "tamil_month": tamil_month,
+            "tamil_month_script": TAMIL_MONTHS_SCRIPT[TAMIL_MONTHS.index(tamil_month)],
             "tamil_day": tamil_day,
             "rutu": rutu,
             "ayana": ayana,
             "weekday": {
                 "english": dt.strftime("%A"),
                 "tamil": WEEKDAYS_TAMIL[weekday_sunday_start],
+                "tamil_script": WEEKDAYS_SCRIPT[weekday_sunday_start],
             },
             "sunrise": jd_to_datetime(sunrise_jd, request.timezone),
             "sunset": jd_to_datetime(sunset_jd, request.timezone),
@@ -2727,6 +2806,7 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
                     "Kumbha",
                     "Meena",
                 ][int(sun_long / 30)],
+                "tamil": RASIS_SCRIPT[int(sun_long / 30)],
             },
             "moon_sign": {
                 "sidereal_longitude": round(moon_long, 2),
@@ -2744,6 +2824,7 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
                     "Kumbha",
                     "Meena",
                 ][int(moon_long / 30)],
+                "tamil": RASIS_SCRIPT[int(moon_long / 30)],
             },
             "inauspicious_timings": {
                 "rahu_kalam": rahu_kalam,
@@ -2757,19 +2838,35 @@ def compute_panchang(request: PanchangRequest, include_current: bool = True):
             "naal": nokku_naal,
             "special_yoga": special_yoga,
             "chandrashtamam": chandrashtamam,
-            **({"current": current} if include_current else {}),
+            **({"festivals": festivals, "current": current} if include_current else {}),
         }
 
+    except NoSunriseError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid date format: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error calculating panchang: {str(e)}")
 
 
+@app.get("/api/today")
+@limiter.limit("60/minute;1000/hour")
+def today_link(request: Request, response: Response, query: Annotated[LocationRequest, Query()]):
+    """The same answer as POST /api/today, as a plain link that can be cached for a minute."""
+    result = compute_today(query)
+    _set_cache(response, CACHE_NOW_SECONDS)
+    return result
+
+
 @app.post("/api/today")
 @limiter.limit("60/minute;1000/hour")
 def today_endpoint(request: Request, location: LocationRequest):
     """Rate-limited endpoint: Tamil Panchang for today."""
+    return compute_today(location)
+
+
+def compute_today(location: LocationRequest):
+    """Complete Tamil Panchang for the current date at the location."""
     # "Today" is the date at the requested location, not the server's date: a server
     # running in UTC would otherwise serve yesterday's panchang until 05:30 IST.
     local_now = datetime.now(dt_timezone(timedelta(hours=location.timezone)))
@@ -2781,6 +2878,79 @@ def today_endpoint(request: Request, location: LocationRequest):
         timezone=location.timezone,
     )
     return compute_panchang(body)
+
+
+@app.get("/api/month")
+@limiter.limit("20/minute;300/hour")
+def month_link(request: Request, response: Response, query: Annotated[MonthRequest, Query()]):
+    """Every day of a calendar month in short form, with festivals and vrathams."""
+    result = compute_month(query)
+    _set_cache(response, CACHE_FIXED_SECONDS)
+    return result
+
+
+def compute_month(request: MonthRequest):
+    """
+    One short entry per day of a Gregorian month: Tamil date, sunrise and sunset, the tithi
+    and nakshatra at sunrise and when they end, special yoga, the three daily inauspicious
+    periods, and the day's festivals and vrathams.
+    """
+    location = (request.latitude, request.longitude, request.timezone)
+    tz = request.timezone
+    first = date(request.year, request.month, 1)
+    last = (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+
+    try:
+        festivals = get_festivals(first, last, *location)
+        days = []
+        for day in festivals:
+            sunrise_jd, sunset_jd = get_sunrise_sunset(day, *location)
+            weekday = (day.weekday() + 1) % 7  # Sunday=0
+            tamil_month, tamil_day = get_tamil_date(day, *location)
+
+            at_sunrise = {}
+            for name, element_fn in (("tithi", _element_tithi), ("nakshatra", _element_nakshatra)):
+                value = element_fn(sunrise_jd)
+                end_jd = _find_transition(element_fn, sunrise_jd, value["number"], 1)
+                end, end_iso = _format_moment(end_jd, tz, str(day))
+                value = {k: v for k, v in value.items() if k != "remaining"}
+                at_sunrise[name] = {**value, "end": end, "end_iso": end_iso}
+
+            days.append(
+                {
+                    "date": str(day),
+                    "weekday": {
+                        "english": day.strftime("%A"),
+                        "tamil": WEEKDAYS_TAMIL[weekday],
+                        "tamil_script": WEEKDAYS_SCRIPT[weekday],
+                    },
+                    "tamil_month": tamil_month,
+                    "tamil_month_script": TAMIL_MONTHS_SCRIPT[TAMIL_MONTHS.index(tamil_month)],
+                    "tamil_day": tamil_day,
+                    "sunrise": jd_to_datetime(sunrise_jd, tz),
+                    "sunset": jd_to_datetime(sunset_jd, tz),
+                    **at_sunrise,
+                    "special_yoga": get_special_yoga(weekday, at_sunrise["nakshatra"]["number"]),
+                    "rahu_kalam": get_rahu_kalam(sunrise_jd, sunset_jd, weekday, tz),
+                    "yamagandam": get_yamagandam(sunrise_jd, sunset_jd, weekday, tz),
+                    "gulikai_kalam": get_gulikai_kalam(sunrise_jd, sunset_jd, weekday, tz),
+                    "festivals": festivals[day],
+                }
+            )
+    except NoSunriseError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    return {
+        "year": request.year,
+        "month": request.month,
+        "location": {
+            "name": get_location_name(request.latitude, request.longitude),
+            "latitude": request.latitude,
+            "longitude": request.longitude,
+            "timezone": tz,
+        },
+        "days": days,
+    }
 
 
 @app.post("/api/muhurta")
@@ -3010,8 +3180,8 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Scan a date range and return auspicious Muhurta dates for a specific activity, "
                 "per Tamil traditional almanac convention. Applies Panchanga Shuddhi checks "
-                "(avoids Rikta tithis, Vishti karana, inauspicious Amirthathi Yoga, Marana special "
-                "yoga) plus activity-specific rules. 'griha_pravesam' (housewarming) and "
+                "(avoids Rikta tithis, Vishti karana, inauspicious Amirthathi Yoga, Marana and "
+                "Prabalarishta special yogas) plus activity-specific rules. 'griha_pravesam' (housewarming) and "
                 "'bhoomi_pooja' (foundation-laying) are Vastu-relevant activities that additionally "
                 "require an approved nakshatra, avoid Tuesday/Saturday, and avoid the Tamil months "
                 "Aadi and Margazhi. Each qualifying date includes recommended Nalla Neram/Hora "
