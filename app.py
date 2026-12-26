@@ -2157,12 +2157,17 @@ def get_special_yoga(weekday, nakshatra_number):
 
 def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_name):
     """
-    Calculate Chandrashtamam - the 8th nakshatra and rasi from the current Moon position.
-    Chandrashtamam is considered inauspicious for starting new activities.
+    Find whose Chandrashtamam it is: the birth rasi and birth nakshatra affected by the
+    current Moon position. It is considered inauspicious for starting new activities.
 
-    In Tamil astrology:
-    - 8th rasi from current Moon rasi: (current_rasi + 7) % 12
-    - 8th nakshatra from current Moon nakshatra: (current_nakshatra + 7) % 27
+    A person is in Chandrashtamam while the Moon transits the 8th rasi counted from their
+    birth rasi, and it peaks in the 17th nakshatra counted from their birth nakshatra
+    (both counts inclusive). Here the Moon is known and the birth position is wanted, so
+    the count runs backwards:
+    - Affected birth rasi: (current_rasi - 7) % 12
+    - Affected birth nakshatra: (current_nakshatra - 16) % 27
+
+    Example: Moon in Vrischika / Anusham -> Mesha rasi / Aswini nakshatra.
 
     Args:
         moon_rasi_index: Current Moon's rasi index (0-11)
@@ -2202,11 +2207,11 @@ def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_nam
         "மீனம்",
     ]
 
-    # Calculate 8th house from current Moon rasi (count 8 from current = add 7)
-    chandrashtamam_rasi_index = (moon_rasi_index + 7) % 12
+    # Birth rasi from which the Moon's rasi is the 8th
+    chandrashtamam_rasi_index = (moon_rasi_index - 7) % 12
 
-    # Calculate 8th nakshatra from current Moon nakshatra
-    chandrashtamam_nakshatra_index = (moon_nakshatra_index + 7) % 27
+    # Birth nakshatra from which the Moon's nakshatra is the 17th
+    chandrashtamam_nakshatra_index = (moon_nakshatra_index - 16) % 27
 
     return {
         "current_moon": {
@@ -2232,7 +2237,7 @@ def get_chandrashtamam(moon_rasi_index, moon_nakshatra_index, moon_nakshatra_nam
                 "number": chandrashtamam_nakshatra_index + 1,
             },
         },
-        "description": f"People born with Moon in {rasi_names[chandrashtamam_rasi_index]} rasi or {NAKSHATRAS_TAMIL[chandrashtamam_nakshatra_index]} nakshatra are experiencing Chandrashtamam today. This is an inauspicious period lasting approximately 2.25 days.",
+        "description": f"People born with Moon in {rasi_names[chandrashtamam_rasi_index]} rasi are experiencing Chandrashtamam, and it is considered strongest for {NAKSHATRAS_TAMIL[chandrashtamam_nakshatra_index]} nakshatra. This is an inauspicious period lasting approximately 2.25 days.",
         "advice": f"If your birth Moon (Janma Rasi) is {rasi_names[chandrashtamam_rasi_index]} or birth nakshatra is {NAKSHATRAS_TAMIL[chandrashtamam_nakshatra_index]}, avoid important activities, new ventures, travel, and major decisions during this period.",
     }
 
