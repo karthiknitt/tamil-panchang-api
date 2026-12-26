@@ -18,6 +18,7 @@ from app import (
     PanchangRequest,
     _element_nakshatra,
     compute_panchang,
+    get_chandrashtamam,
     get_element_at,
     local_datetime_to_jd,
 )
@@ -105,6 +106,35 @@ def test_time_slots_and_dependants():
     assert current["chandrashtamam"]["current_moon"]["nakshatra"]["name"] == "Bharani"
     after = _panchang("14:00")["current"]
     assert after["chandrashtamam"]["current_moon"]["nakshatra"]["name"] == "Karthigai"
+
+
+def test_chandrashtamam_counts_from_the_birth_position():
+    """The Moon is in the 8th rasi / 17th star counted from the affected birth rasi / star."""
+
+    def affected(moon_rasi, moon_star, star_name):
+        result = get_chandrashtamam(moon_rasi - 1, moon_star - 1, star_name)["chandrashtamam"]
+        return result["rasi"]["name"], result["nakshatra"]["name"]
+
+    # Moon in Vrischika / Anusham is Chandrashtamam for Mesha / Aswini.
+    assert affected(8, 17, "Anusham") == ("Mesha", "Aswini")
+    assert affected(8, 18, "Kettai") == ("Mesha", "Bharani")
+    # Wraps around: Moon in Mesha / Bharani is Chandrashtamam for Kanya / Hastham.
+    assert affected(1, 2, "Bharani") == ("Kanya", "Hastham")
+
+    # Counting forward again from every affected birth position returns to the Moon.
+    for rasi in range(12):
+        for star in range(27):
+            born = get_chandrashtamam(rasi, star, "")["chandrashtamam"]
+            assert (born["rasi"]["number"] - 1 + 7) % 12 == rasi
+            assert (born["nakshatra"]["number"] - 1 + 16) % 27 == star
+
+    # Both the sunrise block and the "current" block of a real day use the rule.
+    data = _panchang("11:00")
+    for block in (data["chandrashtamam"], data["current"]["chandrashtamam"]):
+        assert block["current_moon"]["rasi"]["name"] == "Mesha"
+        assert block["chandrashtamam"]["rasi"]["name"] == "Kanya"
+        assert block["chandrashtamam"]["nakshatra"]["name"] == "Hastham"
+        assert "Kanya" in block["description"] and "Kanya" in block["advice"]
 
 
 def test_before_sunrise_and_defaults():

@@ -76,7 +76,7 @@ This API calculates all these elements **plus extensive additional information**
 
 - 🎯 **Special Yoga** - Amrita/Siddha/Marana yogas (weekday-nakshatra based)
 - 👁️ **Nokku Naal** - Nakshatra direction (Mel/Keezh/Sama Nokku)
-- 🌙 **Chandrashtamam** - 8th house from Moon (birth star specific)
+- 🌙 **Chandrashtamam** - Birth rasi (Moon in its 8th rasi) and birth star (Moon in its 17th star) affected
 - 📅 **Multi-day Transitions** - Tracks panchang changes across calendar days
 
 ## 🚀 Quick Start
@@ -448,9 +448,9 @@ The API returns a comprehensive JSON response with all panchang data:
       "rasi": {"name": "Kanya", "tamil": "கன்னி", "number": 6}
     },
     "chandrashtamam": {
-      "rasi": {"name": "Mesha", "tamil": "மேஷம்", "number": 1}
+      "rasi": {"name": "Kumbha", "tamil": "கும்பம்", "number": 11}
     },
-    "advice": "If your birth Moon (Janma Rasi) is Mesha..."
+    "advice": "If your birth Moon (Janma Rasi) is Kumbha..."
   },
   "karana_list": [
     {"number": 24, "name": "Kaulava", "start": "07:00:54", "end": "17:36:53"}
